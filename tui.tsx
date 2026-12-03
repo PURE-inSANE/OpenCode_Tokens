@@ -80,7 +80,8 @@ export default Plugin.define({
       if (hasJsxDialog) {
         // Eigener JSX-Dialog mit Markdown-Rendering in einer Scrollbox. PgUp/PgDn
         // greift der TUI-Host ab und schließt den Dialog, deshalb scrollen eigene
-        // Tasten (j/k, Leertaste/b, g/G) über die ScrollBox-Methoden.
+        // Tasten (↑/↓ bzw. j/k, Pos1/Ende bzw. g/G, Leertaste/b) über die
+        // ScrollBox-Methoden; Esc schließt den Dialog.
         setDialogOpen(true)
         context.ui.dialog.show(
           () => (

@@ -15,12 +15,12 @@ lokal: Es wird kein Prompt gesendet und kein Modell-Turn erzeugt.
 - **TUI-Dialog** – `/tokens` öffnet einen großen, zentrierten Dialog mit
   Markdown-Ausgabe. `tokens 5` setzt die Zeilen pro Tabelle (1–10), `tokens ?`
   zeigt die Hilfe; ungültige Argumente zeigen nur die Hilfe und erreichen nie das
-  Modell. Lange Reports scrollen im Dialog mit `j`/`k` (eine Zeile),
-  `Leertaste`/`b` (eine Seite) und `g`/`G` (Anfang/Ende); `Esc` schließt ihn.
-  `PgUp`/`PgDn` werden nicht verwendet, weil der TUI-Host sie abfängt und den
-  Dialog schließt. `/usage` wird bewusst nicht registriert – der Name gehört dem
-  eingebauten OpenCode-Befehl. Builds ohne JSX-Dialog fallen auf `dialog.alert`
-  zurück.
+  Modell. Lange Reports scrollen im Dialog mit `↑`/`↓` oder `j`/`k` (eine
+  Zeile), `Leertaste`/`b` (eine Seite) und `Pos1`/`Ende` oder `g`/`G`
+  (Anfang/Ende); `Esc` schließt ihn. `PgUp`/`PgDn` werden nicht verwendet, weil
+  der TUI-Host sie abfängt und den Dialog schließt. `/usage` wird bewusst nicht
+  registriert – der Name gehört dem eingebauten OpenCode-Befehl. Builds ohne
+  JSX-Dialog fallen auf `dialog.alert` zurück.
 - **Keine Text-Befehle** – der Report läuft ausschließlich über das Desktop-Panel
   und die RPC `TokenUsage.report`. `/tokens-text` und `/usage-text` sind nicht
   registriert, weil sie synthetische Session-Nachrichten erzeugen würden.

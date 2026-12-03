@@ -16,11 +16,12 @@ modèle n'est créé.
 - **Dialogue TUI** – `/tokens` ouvre une grande boîte de dialogue centrée avec
   sortie Markdown. `tokens 5` règle les lignes par tableau (1–10), `tokens ?`
   affiche l'aide ; un argument invalide n'affiche que l'aide et n'atteint jamais
-  le modèle. Les rapports longs défilent avec `j`/`k` (une ligne),
-  `Espace`/`b` (une page) et `g`/`G` (début/fin) ; `Esc` la ferme. `PgUp`/`PgDn`
-  ne sont pas utilisés, car l'hôte TUI les intercepte et ferme la boîte de
-  dialogue. `/usage` n'est volontairement pas enregistré, car ce nom appartient à
-  la commande intégrée d'OpenCode. Sans dialogue JSX, `dialog.alert` est utilisé.
+  le modèle. Les rapports longs défilent avec `↑`/`↓` ou `j`/`k` (une ligne),
+  `Espace`/`b` (une page) et `Début`/`Fin` ou `g`/`G` (début/fin) ; `Esc` la
+  ferme. `PgUp`/`PgDn` ne sont pas utilisés, car l'hôte TUI les intercepte et
+  ferme la boîte de dialogue. `/usage` n'est volontairement pas enregistré, car ce
+  nom appartient à la commande intégrée d'OpenCode. Sans dialogue JSX,
+  `dialog.alert` est utilisé.
 - **Aucune commande texte** – le rapport passe uniquement par le panneau Desktop
   et la RPC `TokenUsage.report`. `/tokens-text` et `/usage-text` ne sont pas
   enregistrés, car ils créeraient des messages de session synthétiques.

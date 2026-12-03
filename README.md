@@ -14,11 +14,12 @@ locally: no prompt is sent, no model turn is created.
 - **TUI dialog** – `/tokens` opens a large centered dialog with Markdown
   output. `tokens 5` sets the rows per table (1–10), `tokens ?` shows the help;
   invalid arguments only show the help and never reach the model. Long reports
-  scroll inside the dialog with `j`/`k` (one line), `Space`/`b` (one page) and
-  `g`/`G` (start/end); `Esc` closes it. `PgUp`/`PgDn` are not used because the
-  TUI host intercepts them and closes the dialog. `/usage` is deliberately not
-  registered, because that name belongs to the built-in OpenCode command.
-  Builds without a JSX dialog fall back to `dialog.alert`.
+  scroll inside the dialog with `↑`/`↓` or `j`/`k` (one line), `Space`/`b`
+  (one page) and `Home`/`End` or `g`/`G` (start/end); `Esc` closes it.
+  `PgUp`/`PgDn` are not used because the TUI host intercepts them and closes the
+  dialog. `/usage` is deliberately not registered, because that name belongs to
+  the built-in OpenCode command. Builds without a JSX dialog fall back to
+  `dialog.alert`.
 - **No text commands** – the report is delivered only through the Desktop panel
   and the `TokenUsage.report` RPC. `/tokens-text` and `/usage-text` are not
   registered, because they would create synthetic session messages.
