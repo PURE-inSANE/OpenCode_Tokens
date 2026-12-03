@@ -21,6 +21,12 @@
  *
  * Fehlt `python` oder das Skript, werden alle Fälle übersprungen (`SKIP`),
  * das ist kein Fehlschlag. Exitcode 0 = kein FAIL, 1 = mindestens ein FAIL.
+ *
+ * Ohne Sessions und ohne OpenCode-DB (z. B. auf einem CI-Runner) endet der
+ * Lauf mit `SKIP` und Exitcode 0. Existiert die DB, enthält aber keine
+ * passende Session, ebenfalls Exitcode 0 (`SKIP`). Nur wenn explizit
+ * angegebene Sessions vorhanden sind, aber keine davon in der DB existiert,
+ * gibt es Exitcode 1.
  */
 
 import { spawnSync } from "node:child_process"
@@ -152,6 +158,34 @@ async function sessionsFromDb() {
   }
 }
 
+/** Prüft, welche der angegebenen IDs in der DB existieren (undefined = nicht prüfbar). */
+async function findMissingInDb(ids) {
+  if (!existsSync(DB_PATH)) return { missing: ids, reason: `Datenbank fehlt: ${DB_PATH}` }
+  let DatabaseSync
+  try {
+    ;({ DatabaseSync } = await import("node:sqlite"))
+  } catch {
+    return undefined
+  }
+  let db
+  try {
+    db = new DatabaseSync(DB_PATH, { readOnly: true })
+    const stmt = db.prepare("select 1 as ok from session_v2 where id = ?")
+    const missing = ids.filter((id) => !stmt.get(id))
+    return { missing, reason: undefined }
+  } catch (error) {
+    return { missing: [], reason: `DB-Lesefehler: ${error.message}` }
+  } finally {
+    if (db) {
+      try {
+        db.close()
+      } catch {
+        // ignorieren
+      }
+    }
+  }
+}
+
 let buildDbReport
 
 async function loadEngine() {
@@ -205,20 +239,30 @@ async function main() {
 
   const explicit = loadSessionsFile() ?? sessionsFromEnv()
   let sessions = explicit
-  let autoReason
 
   if (!sessions) {
+    if (!existsSync(DB_PATH)) {
+      console.log(
+        `SKIP: keine Sessions und keine OpenCode-DB (${DB_PATH}) – ` +
+          "setze PARITY_SESSIONS, OPENCODE_DB oder test/parity.sessions.json",
+      )
+      process.exit(0)
+    }
     const auto = await sessionsFromDb()
     sessions = auto.ids
-    autoReason = auto.reason
-  }
-
-  if (!sessions || sessions.length === 0) {
-    console.error(
-      `Keine Session zum Vergleichen gefunden${autoReason ? ` (${autoReason})` : ""}. ` +
-        "Setze PARITY_SESSIONS oder lege test/parity.sessions.json an.",
-    )
-    process.exit(1)
+    if (!sessions || sessions.length === 0) {
+      console.log(`SKIP: keine passende Session in ${DB_PATH}`)
+      process.exit(0)
+    }
+  } else {
+    const check = await findMissingInDb(sessions)
+    if (check && check.missing.length === sessions.length) {
+      const reason = check.reason ? ` (${check.reason})` : ""
+      console.error(
+        `Keine der angegebenen Sessions existiert in ${DB_PATH}${reason}: ${check.missing.join(", ")}`,
+      )
+      process.exit(1)
+    }
   }
 
   if (!(await loadEngine())) process.exit(1)
