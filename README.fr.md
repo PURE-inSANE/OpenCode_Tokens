@@ -35,43 +35,44 @@ modèle n'est créé.
   sinon `node:sqlite` (Node >= 22).
 - La base locale dans `~/.local/share/opencode/opencode.db` (Windows :
   `C:\Users\vous\.local\share\opencode\opencode.db`), ouverte en lecture seule.
-- **Python n'est pas nécessaire.** Python 3 et `~/.config/opencode/bin/token_usage.py` ne sont que le dernier repli.
+- **Python n'est pas nécessaire.** Python 3 et le `bin/token_usage.py` fourni dans le
+  répertoire du plugin ne sont que le dernier repli.
 
 ## Installation
 
-Le plugin est un répertoire de paquet. OpenCode découvre automatiquement chaque
-répertoire de paquet de plugin immédiat sous le dossier global des plugins :
+Le plugin est un répertoire de paquet, par exemple :
 
 ```text
-macOS/Linux :  ~/.config/opencode/plugins/token-usage
-Windows :      C:\Users\vous\.config\opencode\plugins\token-usage
+C:\OpenCode\Public_Projects\OpenCode_Token-usage
 ```
 
-Déposez ou clonez le répertoire à cet endroit. Pour des options, enregistrez-le explicitement dans `opencode.jsonc` ; les entrées peuvent être des objets avec `options` :
+Pour des options, enregistrez-le explicitement dans `opencode.jsonc` ; les entrées
+peuvent être des objets avec `options` :
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "/home/vous/.config/opencode/plugins/token-usage",
+      "package": "C:\\OpenCode\\Public_Projects\\OpenCode_Token-usage",
       "options": { "answers": 3 }
     }
   ]
 }
 ```
 
-Les chemins Windows utilisent des doubles barres obliques inverses
-(`"C:\\Users\\vous\\...\\token-usage"`) ; les chemins relatifs comme
-`"./plugins/token-usage"` sont résolus depuis la configuration. Les mêmes options
-s'appliquent au serveur et à la GUI.
+Les chemins Windows utilisent des doubles barres obliques inverses ; les chemins
+relatifs sont résolus depuis la configuration. Les mêmes options s'appliquent au
+serveur et à la GUI. Le repli Python se trouve dans le projet sous
+`bin/token_usage.py` et est résolu relativement au répertoire du plugin ;
+`TOKEN_USAGE_SCRIPT` le remplace.
 
 Pour le client terminal uniquement, les plugins TUI vont dans `cli.json` :
 
 ```json
 {
   "$schema": "https://opencode.ai/v2/cli.json",
-  "plugins": ["/home/vous/.config/opencode/plugins/token-usage"]
+  "plugins": ["C:\\OpenCode\\Public_Projects\\OpenCode_Token-usage"]
 }
 ```
 
@@ -189,7 +190,7 @@ La partie serveur renvoie le premier rapport non vide :
    (« tous les messages depuis la dernière compaction »). Après une compaction, les
    anciennes réponses manquent : `Answers` et `Compute` peuvent donc être plus petits
    que dans le rapport SQLite ou Python ; les totaux de `session.get` restent inchangés.
-3. **Python** (`~/.config/opencode/bin/token_usage.py`) – dernier repli avec un timeout
+3. **Python** (`bin/token_usage.py` dans le répertoire du plugin) - dernier repli avec un timeout
    de 15 s et une sortie UTF-8. Ce n'est que si les trois chemins échouent que la
    réponse contient une indication de source.
 
@@ -211,7 +212,7 @@ npx tsc --noEmit --skipLibCheck --allowImportingTsExtensions --module esnext --m
 
 `npm test` lance la suite de parité `test/parity.mjs` : de vraies sessions sont
 rendues via le moteur TypeScript (`src/report-db.ts`) et via le fallback Python
-(`~/.config/opencode/bin/token_usage.py`) avec un environnement identique, puis
+(`bin/token_usage.py` dans le projet) avec un environnement identique, puis
 la sortie Markdown est comparée pour les deux locales (`de`, `en`) et
 `TOKEN_USAGE_ANSWERS` 1 et 3. Les écarts sont affichés sous forme de diff et
 font échouer la commande (code de sortie 1).

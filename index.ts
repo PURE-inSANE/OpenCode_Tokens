@@ -5,12 +5,25 @@ import { TokenUsage } from "./src/rpc.ts"
 import { execFile } from "node:child_process"
 import { appendFileSync, existsSync } from "node:fs"
 import { homedir } from "node:os"
-import { join } from "node:path"
+import { dirname, join } from "node:path"
+import { fileURLToPath } from "node:url"
 import { promisify } from "node:util"
 import type { Price, ReportOptions } from "./src/render.ts"
 
 const TIMEOUT_MS = 15_000
-const DEFAULT_SCRIPT = join(homedir(), ".config", "opencode", "bin", "token_usage.py")
+
+/**
+ * Wurzel des Plugins. Bun setzt `import.meta.dirname`; unter Node wird der
+ * Pfad aus `import.meta.url` abgeleitet. Damit liegt das Python-Skript
+ * unabhängig vom Installationsort unter `<plugin-root>/bin/token_usage.py`.
+ */
+const PLUGIN_ROOT = (() => {
+  const meta = import.meta as ImportMeta & { dirname?: string }
+  if (typeof meta.dirname === "string" && meta.dirname.length > 0) return meta.dirname
+  return dirname(fileURLToPath(import.meta.url))
+})()
+
+const DEFAULT_SCRIPT = join(PLUGIN_ROOT, "bin", "token_usage.py")
 
 type NodeRunError = {
   code?: number | string

@@ -34,43 +34,43 @@ lokal: Es wird kein Prompt gesendet und kein Modell-Turn erzeugt.
 - Ein SQLite-Backend der Laufzeit: `bun:sqlite` unter Bun, sonst `node:sqlite` (Node >= 22).
 - Die lokale Datenbank unter `~/.local/share/opencode/opencode.db` (Windows:
   `C:\Users\du\.local\share\opencode\opencode.db`), geöffnet im Read-only-Modus.
-- **Python ist nicht nötig.** Python 3 und `~/.config/opencode/bin/token_usage.py` sind nur der letzte Fallback.
+- **Python ist nicht nötig.** Python 3 und das mitgelieferte `bin/token_usage.py` im
+  Plugin-Verzeichnis sind nur der letzte Fallback.
 
 ## Installation
 
-Das Plugin ist ein Paketverzeichnis. OpenCode erkennt jedes unmittelbare
-Plugin-Paketverzeichnis unter dem globalen Plugin-Ordner automatisch:
+Das Plugin ist ein Paketverzeichnis, zum Beispiel:
 
 ```text
-macOS/Linux:  ~/.config/opencode/plugins/token-usage
-Windows:      C:\Users\du\.config\opencode\plugins\token-usage
+C:\OpenCode\Public_Projects\OpenCode_Token-usage
 ```
 
-Lege das Verzeichnis dort ab oder klone es. Für Optionen registriere es explizit in
-`opencode.jsonc`; Einträge dürfen Objekte mit `options` sein:
+Für Optionen registriere es explizit in `opencode.jsonc`; Einträge dürfen Objekte
+mit `options` sein:
 
 ```jsonc
 {
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "/home/du/.config/opencode/plugins/token-usage",
+      "package": "C:\\OpenCode\\Public_Projects\\OpenCode_Token-usage",
       "options": { "answers": 3 }
     }
   ]
 }
 ```
 
-Windows-Pfade verwenden doppelte Backslashes (`"C:\\Users\\du\\...\\token-usage"`);
-relative Pfade wie `"./plugins/token-usage"` werden ab der Konfigurationsdatei
-aufgelöst. Dieselben Optionen gelten für Server- und GUI-Part.
+Windows-Pfade verwenden doppelte Backslashes; relative Pfade werden ab der
+Konfigurationsdatei aufgelöst. Dieselben Optionen gelten für Server- und GUI-Part.
+Der Python-Fallback liegt im Projekt unter `bin/token_usage.py` und wird relativ zum
+Plugin-Verzeichnis aufgelöst; `TOKEN_USAGE_SCRIPT` überschreibt den Pfad.
 
 Nur für den Terminal-Client werden TUI-Plugins in `cli.json` konfiguriert:
 
 ```json
 {
   "$schema": "https://opencode.ai/v2/cli.json",
-  "plugins": ["/home/du/.config/opencode/plugins/token-usage"]
+  "plugins": ["C:\\OpenCode\\Public_Projects\\OpenCode_Token-usage"]
 }
 ```
 
@@ -186,7 +186,7 @@ Der Server-Part liefert den ersten nicht leeren Report:
    Nachrichten seit der letzten Kompaktion“). Nach einer Kompaktion fehlen ältere
    Antworten, daher können `Antworten` und die `Aktivzeit` kleiner ausfallen als im
    SQLite- oder Python-Report; die Session-Summen aus `session.get` bleiben unberührt.
-3. **Python** (`~/.config/opencode/bin/token_usage.py`) – letzter Fallback mit 15 s
+3. **Python** (`bin/token_usage.py` im Plugin-Verzeichnis) – letzter Fallback mit 15 s
    Timeout und UTF-8-Ausgabe. Nur wenn alle drei Wege scheitern, enthält die Antwort
    einen Quellenhinweis.
 
@@ -210,7 +210,7 @@ npx tsc --noEmit --skipLibCheck --allowImportingTsExtensions --module esnext --m
 
 `npm test` startet den Paritätstest in `test/parity.mjs`: echte Sessions werden
 über die TypeScript-DB-Engine (`src/report-db.ts`) und über den Python-Fallback
-(`~/.config/opencode/bin/token_usage.py`) mit identischer Umgebung gerendert; die
+(`bin/token_usage.py` im Projekt) mit identischer Umgebung gerendert; die
 Markdown-Ausgabe wird für beide Locales (`de`, `en`) und `TOKEN_USAGE_ANSWERS`
 1 und 3 verglichen. Abweichungen werden als Diff ausgegeben und lassen den
 Befehl fehlschlagen (Exitcode 1).

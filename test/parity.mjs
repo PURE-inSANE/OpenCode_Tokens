@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 /**
  * Paritätstest: TS-DB-Engine (`src/report-db.ts`) gegen Python-Fallback
- * (`~/.config/opencode/bin/token_usage.py`).
+ * (`<plugin-root>/bin/token_usage.py`).
  *
  * Für jede Session × Locale (`de`, `en`) × answers (1, 3) werden beide Wege
  * mit identischen Umgebungsvariablen ausgeführt und die Ausgaben verglichen.
@@ -32,8 +32,7 @@ import { fileURLToPath } from "node:url"
 const HERE = dirname(fileURLToPath(import.meta.url))
 const PYTHON = process.env.PARITY_PYTHON?.trim() || "python"
 const PYTHON_SCRIPT =
-  process.env.PARITY_PYTHON_SCRIPT?.trim() ||
-  join(homedir(), ".config", "opencode", "bin", "token_usage.py")
+  process.env.PARITY_PYTHON_SCRIPT?.trim() || join(HERE, "..", "bin", "token_usage.py")
 const DB_PATH =
   process.env.OPENCODE_DB?.trim() || join(homedir(), ".local", "share", "opencode", "opencode.db")
 
