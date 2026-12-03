@@ -243,6 +243,17 @@ suffit :
 { "plugins": ["opencode-token-usage"] }
 ```
 
+## Intégration continue
+
+`.github/workflows/ci.yml` est destiné à GitHub Actions : à chaque push et pull
+request, l'installation se fait avec `npm ci` sous Node 22 et 24, puis suivent le
+typecheck TypeScript, `npm run build`, `npm pack --dry-run` et `npm test`. La suite
+de parité s'ignore elle-même lorsque Python ou la base de sessions est absente.
+
+Le dépôt canonique est le miroir Forgejo
+`https://jacs-nas.synology.me:8443/OpenCode/opencode-token-usage` ; Forgejo ignore
+le workflow tant qu'aucun runner n'y est disponible.
+
 ## Dépannage
 
 - **Panneau ou aide vide** – utiliser Desktop 2.4+, vérifier la partie serveur, puis ouvrir **Settings → Extensions → Plugins** et recharger ou redémarrer Desktop. L'aide doit utiliser le cadre de dialogue de l'app ; les dialogues HTML bruts restent vides.

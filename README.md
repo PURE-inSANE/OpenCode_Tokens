@@ -242,6 +242,17 @@ enough:
 { "plugins": ["opencode-token-usage"] }
 ```
 
+## Continuous integration
+
+`.github/workflows/ci.yml` is meant for GitHub Actions: on every push and pull
+request it installs with `npm ci` on Node 22 and 24, then runs the TypeScript
+typecheck, `npm run build`, `npm pack --dry-run` and `npm test`. The parity suite
+skips itself when Python or the session database is unavailable.
+
+The canonical repository is the Forgejo mirror at
+`https://jacs-nas.synology.me:8443/OpenCode/opencode-token-usage`; Forgejo ignores
+the workflow until a runner is available there.
+
 ## Troubleshooting
 
 - **Panel or help stays empty** – use Desktop 2.4+, make sure the server part is loaded, then open **Settings → Extensions → Plugins** and reload or restart Desktop. The help dialog must use the app dialog frame; raw HTML dialogs render blank.

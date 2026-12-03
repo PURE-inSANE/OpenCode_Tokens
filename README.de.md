@@ -242,6 +242,17 @@ dem Veröffentlichen genügt der Paketname:
 { "plugins": ["opencode-token-usage"] }
 ```
 
+## Continuous Integration
+
+`.github/workflows/ci.yml` ist für GitHub Actions gedacht: Bei jedem Push und Pull
+Request wird auf Node 22 und 24 mit `npm ci` installiert, danach laufen der
+TypeScript-Typecheck, `npm run build`, `npm pack --dry-run` und `npm test`. Die
+Paritätssuite überspringt sich selbst, wenn Python oder die Session-Datenbank fehlt.
+
+Das kanonische Repository ist der Forgejo-Mirror unter
+`https://jacs-nas.synology.me:8443/OpenCode/opencode-token-usage`; Forgejo
+ignoriert den Workflow, bis dort ein Runner verfügbar ist.
+
 ## Fehlerbehebung
 
 - **Panel oder Hilfe bleibt leer** – Desktop 2.4+ verwenden, Server-Part prüfen, dann **Settings → Extensions → Plugins** öffnen und neu laden oder Desktop neu starten. Der Hilfe-Dialog braucht den Dialog-Frame der App; rohe HTML-Dialoge bleiben leer.

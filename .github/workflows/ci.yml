@@ -1,0 +1,53 @@
+name: CI
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  check:
+    name: Node ${{ matrix.node }}
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        node: [22, 24]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+          cache: npm
+
+      - name: Install
+        run: npm ci
+
+      - name: Typecheck
+        run: >-
+          npx tsc --noEmit --strict --skipLibCheck --target es2022
+          --module nodenext --moduleResolution nodenext
+          --allowImportingTsExtensions --jsx preserve
+          --jsxImportSource solid-js
+          index.ts src/render.ts src/report.ts src/report-db.ts src/rpc.ts
+
+      - name: Build
+        run: npm run build
+
+      - name: Package contents
+        run: npm pack --dry-run
+
+      - name: Test
+        continue-on-error: false
+        run: npm test
