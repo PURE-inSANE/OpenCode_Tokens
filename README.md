@@ -63,6 +63,34 @@ The same options apply to the server part and the GUI part. The Python fallback
 lives in the project at `bin/token_usage.py` and is resolved relative to the
 plugin directory; `TOKEN_USAGE_SCRIPT` overrides it.
 
+### Using it from GitHub
+
+The npm package is not published yet. Clone the repository into any folder instead:
+
+```bash
+git clone https://github.com/PURE-inSANE/OpenCode_Tokens.git
+cd OpenCode_Tokens
+npm install
+npm run build
+```
+
+Then reference that folder in `opencode.jsonc`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "file:///C:\\Tools\\OpenCode_Tokens",
+      "options": { "answers": 3 }
+    }
+  ]
+}
+```
+
+The path must be absolute and contain backslashes; the folder has to contain the
+built GUI bundle `dist/gui-experimental.cjs` (created by `npm run build`).
+
 For the terminal client only, TUI plugins are configured in `cli.json`:
 
 ```json

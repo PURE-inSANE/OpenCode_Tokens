@@ -67,6 +67,35 @@ serveur et à la GUI. Le repli Python se trouve dans le projet sous
 `bin/token_usage.py` et est résolu relativement au répertoire du plugin ;
 `TOKEN_USAGE_SCRIPT` le remplace.
 
+### Installation depuis GitHub
+
+Le paquet npm n'est pas encore publié. Clonez plutôt le dépôt dans un dossier
+quelconque :
+
+```bash
+git clone https://github.com/PURE-inSANE/OpenCode_Tokens.git
+cd OpenCode_Tokens
+npm install
+npm run build
+```
+
+Référencez ensuite ce dossier dans `opencode.jsonc` :
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "file:///C:\\Tools\\OpenCode_Tokens",
+      "options": { "answers": 3 }
+    }
+  ]
+}
+```
+
+Le chemin doit être absolu et contenir des barres obliques inverses ; le dossier doit
+contenir le bundle GUI compilé `dist/gui-experimental.cjs` (créé par `npm run build`).
+
 Pour le client terminal uniquement, les plugins TUI vont dans `cli.json` :
 
 ```json

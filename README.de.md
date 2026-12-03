@@ -65,6 +65,35 @@ Konfigurationsdatei aufgelöst. Dieselben Optionen gelten für Server- und GUI-P
 Der Python-Fallback liegt im Projekt unter `bin/token_usage.py` und wird relativ zum
 Plugin-Verzeichnis aufgelöst; `TOKEN_USAGE_SCRIPT` überschreibt den Pfad.
 
+### Nutzung von GitHub
+
+Das npm-Paket ist noch nicht veröffentlicht. Klone stattdessen das Repository in einen
+beliebigen Ordner:
+
+```bash
+git clone https://github.com/PURE-inSANE/OpenCode_Tokens.git
+cd OpenCode_Tokens
+npm install
+npm run build
+```
+
+Dann referenziere den Ordner in `opencode.jsonc`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "file:///C:\\Tools\\OpenCode_Tokens",
+      "options": { "answers": 3 }
+    }
+  ]
+}
+```
+
+Der Pfad muss absolut sein und Backslashes enthalten; der Ordner muss das gebaute
+GUI-Bundle `dist/gui-experimental.cjs` enthalten (entsteht durch `npm run build`).
+
 Nur für den Terminal-Client werden TUI-Plugins in `cli.json` konfiguriert:
 
 ```json

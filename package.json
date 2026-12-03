@@ -7,21 +7,23 @@
   "author": "Cheffe",
   "repository": {
     "type": "git",
-    "url": "git+https://jacs-nas.synology.me:8443/OpenCode/opencode-token-usage.git"
+    "url": "git+https://github.com/PURE-inSANE/OpenCode_Tokens.git"
   },
-  "homepage": "https://jacs-nas.synology.me:8443/OpenCode/opencode-token-usage#readme",
+  "homepage": "https://github.com/PURE-inSANE/OpenCode_Tokens#readme",
   "bugs": {
-    "url": "https://jacs-nas.synology.me:8443/OpenCode/opencode-token-usage/issues"
+    "url": "https://github.com/PURE-inSANE/OpenCode_Tokens/issues"
   },
   "keywords": [
     "opencode",
     "opencode-plugin",
     "token-usage",
     "tokens",
+    "usage-metrics",
     "cost",
     "usage-report",
     "tui",
-    "desktop-panel"
+    "desktop-panel",
+    "solidjs"
   ],
   "engines": {
     "node": ">=22"
