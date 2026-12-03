@@ -1,0 +1,243 @@
+# opencode-token-usage
+
+[English](README.md) · [Deutsch](README.de.md) · [Français](README.fr.md)
+
+Token, time and cost report for the current OpenCode session, available as a native
+HTML panel in OpenCode Desktop or a dialog in the terminal client. Everything runs
+locally: no prompt is sent, no model turn is created.
+
+## Features
+
+- **Desktop panel** – `/tokens` opens the `Token-Verbrauch` panel with real HTML tables, bold headers, right-aligned numbers and a refresh button.
+- **Comparison panels** – `/tokens neu` (or `new`) opens a timestamped second panel;
+  each panel loads its own report, so two states can be compared side by side.
+- **TUI dialog** – `/tokens` opens a large centered dialog with Markdown
+  output. `tokens 5` sets the rows per table (1–10), `tokens ?` shows the help;
+  invalid arguments only show the help and never reach the model. Long reports
+  scroll inside the dialog with `j`/`k` (one line), `Space`/`b` (one page) and
+  `g`/`G` (start/end); `Esc` closes it. `PgUp`/`PgDn` are not used because the
+  TUI host intercepts them and closes the dialog. `/usage` is deliberately not
+  registered, because that name belongs to the built-in OpenCode command.
+  Builds without a JSX dialog fall back to `dialog.alert`.
+- **No text commands** – the report is delivered only through the Desktop panel
+  and the `TokenUsage.report` RPC. `/tokens-text` and `/usage-text` are not
+  registered, because they would create synthetic session messages.
+- **SQLite first** – the report is computed read-only from the local OpenCode
+  database; the client API and a Python script are fallbacks only.
+- **German/English** – labels, numbers and dates follow the selected locale.
+
+## Requirements
+
+- OpenCode Desktop 2.4+ for the panel and GUI commands, or the terminal client for
+  the TUI dialog. The server part runs in both.
+- A runtime SQLite backend: `bun:sqlite` under Bun, otherwise `node:sqlite` (Node >= 22).
+- The local database at `~/.local/share/opencode/opencode.db` (Windows:
+  `C:\Users\you\.local\share\opencode\opencode.db`), opened read-only.
+- **No Python installation is required.** Python 3 and `~/.config/opencode/bin/token_usage.py` are only the last fallback.
+
+## Installation
+
+The plugin is a package directory. OpenCode discovers every immediate plugin package
+directory below the global plugin folder:
+
+```text
+macOS/Linux:  ~/.config/opencode/plugins/token-usage
+Windows:      C:\Users\you\.config\opencode\plugins\token-usage
+```
+
+Place or clone the directory there. To set options, register it explicitly in
+`opencode.jsonc`; entries can be objects with `options`:
+
+```jsonc
+{
+  "$schema": "https://opencode.ai/config.json",
+  "plugins": [
+    {
+      "package": "/home/you/.config/opencode/plugins/token-usage",
+      "options": { "answers": 3 }
+    }
+  ]
+}
+```
+
+Windows paths use doubled backslashes (`"C:\\Users\\you\\...\\token-usage"`);
+relative paths such as `"./plugins/token-usage"` resolve from the config file. The
+same options apply to the server part and the GUI part.
+
+For the terminal client only, TUI plugins are configured in `cli.json`:
+
+```json
+{
+  "$schema": "https://opencode.ai/v2/cli.json",
+  "plugins": ["/home/you/.config/opencode/plugins/token-usage"]
+}
+```
+
+Restart OpenCode after changing configuration; a config under a watched directory is
+reloaded automatically.
+
+## Usage
+
+| Command | Effect |
+| --- | --- |
+| `/tokens` | Open or refresh the main report |
+| `/tokens neu` / `/tokens new` | Additional panel with a timestamp (Desktop) |
+| `/tokens 1` to `/tokens 10` | Rows per table (Desktop panel and TUI dialog) |
+| `/tokens ?` / `/tokens help` | Help dialog, no panel/RPC call and no model turn (Desktop and TUI) |
+
+The command palette entry is **Token-Verbrauch anzeigen** (group `Token`). The TUI
+command registers only `/tokens`: `/usage` is reserved by OpenCode itself, so no
+short alias is offered. In the terminal client the session comes from
+`OPENCODE_SESSION_ID`, otherwise the most recently updated row of `session_v2` is
+used. GUI panels use the active session.
+
+The report is delivered exclusively through the Desktop panel and the
+`TokenUsage.report` RPC. No synthetic text commands are registered.
+
+## Options and environment
+
+Options in the `opencode.jsonc` plugin entry:
+
+| Option | Default | Meaning |
+| --- | --- | --- |
+| `answers` | `3` | Rows in "Last answers" and "Last turns"; clamped to 1–10 |
+| `locale` | `de` | Language and number format (`de`/`en`); the GUI uses the language part of `navigator.language` when unset |
+
+Environment variables:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `OPENCODE_DB` | `~/.local/share/opencode/opencode.db` | Path to the SQLite database (TUI and server part) |
+| `TOKEN_USAGE_LOCALE` | `de` | Language/number format of the Python report |
+| `TOKEN_USAGE_ANSWERS` | `3` | Rows for "Last answers"/"Last turns" (1–10), Python path |
+| `TOKEN_USAGE_PRICE` | unset | JSON prices in USD per 1M tokens for `≈ Cost`, Python path only |
+
+Precedence: RPC input, then plugin options, then environment. The Python fallback also accepts `TOKEN_USAGE_PYTHON` and `TOKEN_USAGE_SCRIPT`.
+
+```powershell
+$env:OPENCODE_DB = "D:\opencode\opencode.db"
+$env:TOKEN_USAGE_LOCALE = "en"
+$env:TOKEN_USAGE_PRICE = '{"input":0.27,"output":1.1,"cacheRead":0.07,"cacheWrite":0.27}'
+```
+
+## Report sections
+
+The report starts with `Session: title (id)` and `As of: date time`.
+
+### Last answers
+
+Newest first, limited to `answers` rows. Every bounded assistant message in the
+session window is listed, including the still-running one (no `completed`) and
+tool-only steps.
+
+| Column | Meaning |
+| --- | --- |
+| `Time` | Answer start (`HH:MM:SS`) |
+| `Duration` | End minus start |
+| `to 1st token` | Start until the first streamed token, `-` if unknown |
+| `Input`, `Cache-Read`, `Reasoning`, `Output` | Message token counts |
+| `tok/s` | Output / (end − first token) in seconds, one decimal; `-` under 200 ms of generation or when the first token/end is unknown |
+| `CR%` | Cache-Read / (Input + Cache-Read), one decimal |
+| `Cache-Write` | Extra column only when a shown value is greater than 0 |
+
+Below the table, `max · ...` shows the longest answer of the **whole session**, not just the displayed rows.
+
+### Last turns
+
+A turn starts at a user message and ends with the last assistant answer before the
+next user message. The table shows the last `answers` turns with the same token
+columns summed over all assistant messages of the turn; the running turn with the
+still-streaming message is included. Plus:
+
+- `≈ Cost` – estimate in USD with four decimals (`≈ 0.0760`), from the turn tokens
+  and the session model price. `-` when the model or its prices are unknown.
+- `tok/s` – output of all assistant messages of the turn / turn duration (from 200 ms), one decimal; `-` under 200 ms or with 0 output.
+- `max · ...` – again the longest turn of the whole session; the line has the same columns, including `tok/s`.
+
+### Session
+
+`Duration`, `Compute`, `Idle`, `Compute share`, `Answers`, `Avg answer`, followed by the token
+totals in a table with a label column: the `Total` row (`Input`, `Cache-Read`, `Reasoning`, `Output`,
+`CR%`, `Cost`) and the `tok/s` row with the same columns. `Cost` is the exact session cost in USD
+from the session record, not the estimate. The `tok/s` row shows rates over the totals:
+`Input`/`Cache-Read` as Σ tokens / Σ (`to 1st token` − start), `Reasoning`/`Output` as Σ tokens /
+Σ (end − first token); `-` without a time basis or below 200 ms of time basis. Values from 100 show
+no decimal, smaller ones one (`4,949`, `46.7`); `CR%` and `Cost` stay empty in this row. `Compute`
+is the union of all answer spans (capped at wall time), `Idle = wall - compute`, and
+`Compute share` is at most 100 %. `Answers` counts every bounded assistant span in the
+session window (tool-only steps and the running answer included) and `Avg answer` divides
+the summed duration of all bounded answer spans by that count; `Compute` and `Idle` use the
+same bounded spans.
+
+Three footnotes close the report, one per line: `tok/s` (prefill versus generation time), `CR%`
+(Cache-Read / (Input + Cache-Read)) and `≈ Cost` (estimate from tokens × model price in USD per
+1M, `-` without a price). The cost note appears only when at least one turn row shows a cost.
+
+## Data sources and order
+
+The server part returns the first non-empty report:
+
+1. **SQLite directly** (`src/report-db.ts`) – `bun:sqlite` when available, otherwise
+   `node:sqlite` (Node >= 22). The backend is detected once per process and cached;
+   the database is opened read-only and closed in `finally`.
+2. **Client API** (`src/report.ts`) – `session.get` for session totals and
+   `session.context` for messages. `/context` only returns the active context ("all
+   messages after the last compaction"). After a compaction, older answers are
+   missing, so `Answers` and `Compute` can be lower than in the SQLite or Python
+   report; session totals from `session.get` are unaffected.
+3. **Python** (`~/.config/opencode/bin/token_usage.py`) – last fallback with a 15 s
+   timeout and UTF-8 output. Only if all three paths fail does the answer include a
+   source note.
+
+The TUI part reads SQLite directly (`buildDbReport`) and starts no subprocess. The GUI
+panel calls the server part through `TokenUsage.report`, so it uses the same order.
+
+## Development
+
+```bash
+npm install
+npm run build
+```
+
+`npm run build` produces `dist/gui-experimental.cjs`. Rebuild after every change to
+`src/gui.tsx`; Desktop loads the new file after the rebuild. Typecheck (two commands
+because GUI and TUI use different JSX runtimes):
+
+```bash
+npx tsc --noEmit --skipLibCheck --allowImportingTsExtensions --module esnext --moduleResolution bundler --target es2022 --jsx preserve --jsxImportSource solid-js --types node index.ts src/gui.tsx src/rpc.ts src/render.ts src/report.ts src/report-db.ts
+npx tsc --noEmit --skipLibCheck --allowImportingTsExtensions --module esnext --moduleResolution bundler --target es2022 --jsx preserve --jsxImportSource @opentui/solid --types node tui.tsx
+```
+
+There is no automated test suite. Parity between `src/render.ts` and `bin/token_usage.py` is checked manually: run both on the same session with the same locale and `answers` value and compare the Markdown output.
+
+## Publishing
+
+```bash
+npm pack
+npm publish
+```
+
+The package exports `.` (server entry `index.ts`), `./tui` (`tui.tsx`), `./rpc`
+(`src/rpc.ts`) and `./gui-experimental` (`dist/gui-experimental.cjs`).
+`@opencode/plugin`, `@opentui/core`, `@opentui/solid` and `solid-js` are peer
+dependencies supplied by OpenCode. Run `npm run build` before packing so the GUI
+bundle is included. Current version: `0.2.0`; pin it as
+`opencode-token-usage@0.2.0` or follow a range. After publishing, the package name is
+enough:
+
+```jsonc
+{ "plugins": ["opencode-token-usage"] }
+```
+
+## Troubleshooting
+
+- **Panel or help stays empty** – use Desktop 2.4+, make sure the server part is loaded, then open **Settings → Extensions → Plugins** and reload or restart Desktop. The help dialog must use the app dialog frame; raw HTML dialogs render blank.
+- **"Keine Session gefunden"** – `OPENCODE_SESSION_ID` is unset and the database has
+  no session yet. Open or create a session, or pass the ID. The message shows the path.
+- **Database missing** – check `~/.local/share/opencode/opencode.db` or set
+  `OPENCODE_DB`. The report states the path it tried.
+- **Wrong number or date format** – set `locale` (`de`/`en`) or
+  `TOKEN_USAGE_LOCALE`. German uses `1.234,5` and `DD.MM.YYYY`, English uses
+  `1,234.5` and `MM/DD/YYYY`.
+- **Cost is 0 or `-`** – free models have zero rates, so `≈ Cost` stays `-` and the
+  exact session cost is `0.0000 USD`. Unknown models or missing pricing also show `-`.
