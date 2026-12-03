@@ -6,6 +6,22 @@ Alle wichtigen Änderungen an diesem Projekt. Format nach
 
 ## [Unreleased]
 
+## [0.2.1] - 2026-12-03
+
+### Geändert
+
+- Projekt nach `C:\OpenCode\Public_Projects\OpenCode_Token-usage` verschoben.
+- Python-Fallback in `bin/` gebündelt.
+- GitHub-Metadaten und Installationsanleitung in den READMEs ergänzt.
+- Screenshot des Desktop-Panels hinzugefügt.
+- GitHub-Actions auf v5 aktualisiert.
+
+### Hinzugefügt
+
+- Paritätstest-Suite (`npm test`).
+- CI über GitHub Actions, inklusive SKIP ohne Sessions/DB.
+- `typescript` als devDependency.
+
 ## [0.2.0] - 2026-12-03
 
 ### Hinzugefügt

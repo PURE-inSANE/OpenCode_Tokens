@@ -1,6 +1,6 @@
 {
   "name": "opencode-token-usage",
-  "version": "0.2.0",
+  "version": "0.2.1",
   "description": "Token, time and cost report for the current OpenCode session: Desktop panel with real tables, TUI dialog, SQLite/API/Python data sources, German/English labels.",
   "type": "module",
   "license": "MIT",
