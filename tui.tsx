@@ -84,16 +84,23 @@ export default Plugin.define({
         setDialogOpen(true)
         context.ui.dialog.show(
           () => (
-            <box flexDirection="column" flexGrow={1}>
+            <box flexDirection="column" height="100%">
+              {/* Scrollbox bleibt flexibel (flexGrow), damit die Hinweiszeile
+                  darunter immer genau eine Zeile Platz behält. */}
               <scrollbox
                 focused
                 scrollY
                 ref={setScrollBox}
-                style={{ width: "100%", height: "100%", flexGrow: 1 }}
+                style={{ width: "100%", flexGrow: 1 }}
               >
                 <markdown content={text} syntaxStyle={style} />
               </scrollbox>
-              <text>j/k · Leertaste/b · g/G · Esc</text>
+              <text
+                style={{ height: 1, flexShrink: 0 }}
+                fg={context.theme.text.muted}
+              >
+                j/k · Leertaste/b · g/G · Esc
+              </text>
             </box>
           ),
           () => {
