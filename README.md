@@ -26,6 +26,10 @@ locally: no prompt is sent, no model turn is created.
   database; the client API and a Python script are fallbacks only.
 - **German/English** – labels, numbers and dates follow the selected locale.
 
+![Token usage panel](docs/screenshots/OpenCode_Token-usage_Panel_DE.png)
+
+*Desktop panel (`/tokens`) with per-answer, per-turn and session metrics.*
+
 ## Requirements
 
 - OpenCode Desktop 2.4+ for the panel and GUI commands, or the terminal client for

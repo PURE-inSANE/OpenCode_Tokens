@@ -27,6 +27,10 @@ lokal: Es wird kein Prompt gesendet und kein Modell-Turn erzeugt.
 - **SQLite zuerst** – der Report kommt schreibgeschützt aus der lokalen OpenCode-Datenbank; Client-API und Python-Skript sind nur Fallbacks.
 - **Deutsch/Englisch** – Beschriftungen, Zahlen und Datum folgen der gewählten Locale.
 
+![Token usage panel](docs/screenshots/OpenCode_Token-usage_Panel_DE.png)
+
+*Desktop-Panel (`/tokens`) mit Kennzahlen je Antwort, je Runde und für die Sitzung.*
+
 ## Voraussetzungen
 
 - OpenCode Desktop 2.4+ für Panel und GUI-Commands oder der Terminal-Client für den

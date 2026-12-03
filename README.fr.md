@@ -27,6 +27,10 @@ modèle n'est créé.
 - **SQLite d'abord** – le rapport vient en lecture seule de la base locale d'OpenCode ; l'API client et le script Python ne sont que des replis.
 - **Allemand/Anglais** – libellés, nombres et dates suivent la locale choisie.
 
+![Token usage panel](docs/screenshots/OpenCode_Token-usage_Panel_DE.png)
+
+*Panneau desktop (`/tokens`) avec les métriques par réponse, par tour et de session.*
+
 ## Prérequis
 
 - OpenCode Desktop 2.4+ pour le panneau et les commandes GUI, ou le client terminal
