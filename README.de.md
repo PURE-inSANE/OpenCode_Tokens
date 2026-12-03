@@ -84,14 +84,14 @@ Dann referenziere den Ordner in `opencode.jsonc`:
   "$schema": "https://opencode.ai/config.json",
   "plugins": [
     {
-      "package": "file:///C:\\Tools\\OpenCode_Tokens",
+      "package": "file:///C:/OpenCode/Public_Projects/OpenCode_Token-usage",
       "options": { "answers": 3 }
     }
   ]
 }
 ```
 
-Der Pfad muss absolut sein und Backslashes enthalten; der Ordner muss das gebaute
+Der Pfad muss absolut sein und auf den Plugin-Ordner zeigen; der Ordner muss das gebaute
 GUI-Bundle `dist/gui-experimental.cjs` enthalten (entsteht durch `npm run build`).
 
 Nur für den Terminal-Client werden TUI-Plugins in `cli.json` konfiguriert:
