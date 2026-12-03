@@ -27,7 +27,8 @@
     "node": ">=22"
   },
   "scripts": {
-    "build": "vite build"
+    "build": "vite build",
+    "test": "node --experimental-strip-types test/parity.mjs"
   },
   "exports": {
     ".": "./index.ts",

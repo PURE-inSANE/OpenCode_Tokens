@@ -208,7 +208,20 @@ npx tsc --noEmit --skipLibCheck --allowImportingTsExtensions --module esnext --m
 npx tsc --noEmit --skipLibCheck --allowImportingTsExtensions --module esnext --moduleResolution bundler --target es2022 --jsx preserve --jsxImportSource @opentui/solid --types node tui.tsx
 ```
 
-There is no automated test suite. Parity between `src/render.ts` and `bin/token_usage.py` is checked manually: run both on the same session with the same locale and `answers` value and compare the Markdown output.
+`npm test` runs the parity suite in `test/parity.mjs`: it renders real sessions
+through the TypeScript database engine (`src/report-db.ts`) and through the
+Python fallback (`~/.config/opencode/bin/token_usage.py`) with identical
+environment and compares the Markdown output for both locales (`de`, `en`) and
+`TOKEN_USAGE_ANSWERS` 1 and 3. Deviations are printed as a diff and make the
+command fail (exit code 1).
+
+Prerequisites: Node >= 22.6 (type stripping). Python is optional - if `python`
+or the script is missing, the comparisons are reported as `SKIP` instead of a
+failure. Sessions come from `test/parity.sessions.json`, `PARITY_SESSIONS`
+(comma separated) or the two most recently updated sessions with at least five
+assistant messages. The database is read from `OPENCODE_DB` or
+`~/.local/share/opencode/opencode.db`; set `PARITY_PYTHON` /
+`PARITY_PYTHON_SCRIPT` to override the interpreter or script path.
 
 ## Publishing
 
