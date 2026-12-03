@@ -30,6 +30,9 @@ lokal: Es wird kein Prompt gesendet und kein Modell-Turn erzeugt.
 ![Token usage panel](docs/screenshots/OpenCode_Token-usage_Panel_DE.png)
 
 *Desktop-Panel (`/tokens`) mit Kennzahlen je Antwort, je Runde und für die Sitzung.*
+![Token usage panel in the terminal](docs/screenshots/OpenCode_Token-usage_TUI-Panel_DE.png)
+
+*Terminal-Client (`/tokens`) mit scrollbarem Report.*
 
 ## Voraussetzungen
 

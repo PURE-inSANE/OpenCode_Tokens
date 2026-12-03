@@ -30,6 +30,9 @@ locally: no prompt is sent, no model turn is created.
 ![Token usage panel](docs/screenshots/OpenCode_Token-usage_Panel_DE.png)
 
 *Desktop panel (`/tokens`) with per-answer, per-turn and session metrics.*
+![Token usage panel in the terminal](docs/screenshots/OpenCode_Token-usage_TUI-Panel_DE.png)
+
+*Terminal client (`/tokens`) with scrollable report.*
 
 ## Requirements
 

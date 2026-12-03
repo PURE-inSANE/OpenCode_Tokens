@@ -31,6 +31,9 @@ modèle n'est créé.
 ![Token usage panel](docs/screenshots/OpenCode_Token-usage_Panel_DE.png)
 
 *Panneau desktop (`/tokens`) avec les métriques par réponse, par tour et de session.*
+![Token usage panel in the terminal](docs/screenshots/OpenCode_Token-usage_TUI-Panel_DE.png)
+
+*Client terminal (`/tokens`) avec rapport défilant.*
 
 ## Prérequis
 
