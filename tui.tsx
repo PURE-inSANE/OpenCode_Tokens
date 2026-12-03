@@ -99,7 +99,7 @@ export default Plugin.define({
                 style={{ height: 1, flexShrink: 0 }}
                 fg={context.theme.text.muted}
               >
-                j/k · Leertaste/b · g/G · Esc
+                ↑/↓ · Pos1/Ende · j/k · Leertaste/b · g/G · Esc
               </text>
             </box>
           ),
