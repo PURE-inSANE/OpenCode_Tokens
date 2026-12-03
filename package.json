@@ -1,8 +1,31 @@
 {
   "name": "opencode-token-usage",
   "version": "0.2.0",
+  "description": "Token, time and cost report for the current OpenCode session: Desktop panel with real tables, TUI dialog, SQLite/API/Python data sources, German/English labels.",
   "type": "module",
   "license": "MIT",
+  "author": "Cheffe",
+  "repository": {
+    "type": "git",
+    "url": "git+https://jacs-nas.synology.me:8443/OpenCode/opencode-token-usage.git"
+  },
+  "homepage": "https://jacs-nas.synology.me:8443/OpenCode/opencode-token-usage#readme",
+  "bugs": {
+    "url": "https://jacs-nas.synology.me:8443/OpenCode/opencode-token-usage/issues"
+  },
+  "keywords": [
+    "opencode",
+    "opencode-plugin",
+    "token-usage",
+    "tokens",
+    "cost",
+    "usage-report",
+    "tui",
+    "desktop-panel"
+  ],
+  "engines": {
+    "node": ">=22"
+  },
   "scripts": {
     "build": "vite build"
   },
@@ -12,7 +35,17 @@
     "./rpc": "./src/rpc.ts",
     "./gui-experimental": "./dist/gui-experimental.cjs"
   },
-  "files": ["index.ts", "tui.tsx", "src", "dist", "README.md"],
+  "files": [
+    "index.ts",
+    "tui.tsx",
+    "src",
+    "dist",
+    "README.md",
+    "README.de.md",
+    "README.fr.md",
+    "CHANGELOG.md",
+    "LICENSE"
+  ],
   "dependencies": {},
   "peerDependencies": {
     "@opencode/plugin": "latest",
