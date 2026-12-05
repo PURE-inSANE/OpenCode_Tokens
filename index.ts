@@ -1,5 +1,5 @@
 import { Plugin } from "@opencode/plugin"
-import { backendName, buildDbReport, sessionModel } from "./src/report-db.ts"
+import { backendName, buildDbReport, sessionModel, sessionModels } from "./src/report-db.ts"
 import { buildReport } from "./src/report.ts"
 import { TokenUsage } from "./src/rpc.ts"
 import { execFile } from "node:child_process"
@@ -57,7 +57,10 @@ function scriptPath(): string {
   return override && override.length > 0 ? override : DEFAULT_SCRIPT
 }
 
-function childEnv(sessionID?: string): Record<string, string> {
+function childEnv(
+  sessionID: string | undefined,
+  options: ReportOptions = {},
+): Record<string, string> {
   const env: Record<string, string> = {}
   for (const [key, value] of Object.entries(process.env)) {
     if (typeof value === "string") env[key] = value
@@ -68,6 +71,14 @@ function childEnv(sessionID?: string): Record<string, string> {
   // Das Skript liest OPENCODE_SESSION_ID; im Serverprozess ist die Variable nicht
   // gesetzt, daher die Session des Commands explizit übergeben.
   if (sessionID) env.OPENCODE_SESSION_ID = sessionID
+  // Filter und Untersitzungen spiegeln die TS-Engine; ohne RPC-Vorgabe gelten
+  // die Plugin-Optionen bzw. die Umgebung des Serverprozesses.
+  if (typeof options.model === "string" && options.model.trim().length > 0) {
+    env.TOKEN_USAGE_MODEL = options.model.trim()
+  }
+  if (options.includeChildren !== undefined) {
+    env.TOKEN_USAGE_CHILDREN = options.includeChildren === true ? "1" : "0"
+  }
   return env
 }
 
@@ -76,7 +87,10 @@ function errorText(error: unknown): string {
   return String(error)
 }
 
-async function pythonReport(sessionID?: string): Promise<{ text: string; ok: boolean }> {
+async function pythonReport(
+  sessionID: string | undefined,
+  options: ReportOptions = {},
+): Promise<{ text: string; ok: boolean }> {
   const python = pythonCommand()
   const script = scriptPath()
 
@@ -102,7 +116,7 @@ async function pythonReport(sessionID?: string): Promise<{ text: string; ok: boo
       timeout: TIMEOUT_MS,
       maxBuffer: 8 * 1024 * 1024,
       windowsHide: true,
-      env: childEnv(sessionID),
+      env: childEnv(sessionID, options),
       encoding: "utf8",
     })
     stdout = result.stdout
@@ -248,7 +262,13 @@ async function report(
   if (configuredAnswers !== undefined) options.answers = configuredAnswers
   if (overrides.locale !== undefined) options.locale = overrides.locale
   if (overrides.answers !== undefined) options.answers = overrides.answers
-  if (id.length > 0) {
+  const filter = typeof overrides.model === "string" ? overrides.model.trim() : ""
+  if (filter.length > 0) options.model = filter
+  if (overrides.includeChildren !== undefined) {
+    options.includeChildren = overrides.includeChildren === true
+  }
+  // Mit Modellfilter ist kein Modellpreis zuzuordnen; dann bleibt `≈ Kosten` leer.
+  if (id.length > 0 && options.model === undefined) {
     const price = await resolvePrice(ctx, id)
     if (price) options.price = price
   }
@@ -272,7 +292,7 @@ async function report(
     }
   }
 
-  const fallback = await pythonReport(sessionID)
+  const fallback = await pythonReport(sessionID, options)
   if (fallback.ok) return fallback.text
   const sources = failures.length > 0 ? failures.join("; ") : "keine Session-ID"
   return [fallback.text, "", `_Quelle: Python-Fallback (${sources})_`].join("\n")
@@ -310,12 +330,23 @@ export default Plugin.define({
     // RPC für den GUI-Part: liefert nur den Text, kein Modell-Turn.
     await ctx.rpc.register(TokenUsage, {
       report: async (input) => {
-        const { sessionID, locale, answers } = input as {
+        const { sessionID, locale, answers, model, includeChildren } = input as {
           sessionID: string
           locale?: string
           answers?: number
+          model?: string
+          includeChildren?: boolean
         }
-        return { text: await report(ctx, sessionID, { locale, answers }) }
+        return {
+          text: await report(ctx, sessionID, { locale, answers, model, includeChildren }),
+        }
+      },
+      models: async (input) => {
+        const { sessionID, includeChildren } = input as {
+          sessionID: string
+          includeChildren?: boolean
+        }
+        return { models: await sessionModels(sessionID, includeChildren === true) }
       },
     })
   },

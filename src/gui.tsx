@@ -6,7 +6,7 @@ import {
   type PanelTab,
   type SessionRef,
 } from "@opencode/plugin/gui"
-import { For, Show, createMemo, createResource, createSignal } from "solid-js"
+import { For, Show, createEffect, createMemo, createResource, createSignal } from "solid-js"
 import { TokenUsage } from "./rpc.ts"
 
 type Align = "left" | "right" | "center"
@@ -53,6 +53,16 @@ const [answersByTab, setAnswersByTab] = createSignal<Record<string, number>>({})
 
 const answersFor = (id: string, fallback: number): number => answersByTab()[id] ?? fallback
 
+/** Modellfilter je Tab (`""` = alle Modelle, sonst `providerID/id` bzw. `id`). */
+const [modelByTab, setModelByTab] = createSignal<Record<string, string>>({})
+
+const modelFor = (id: string): string => modelByTab()[id] ?? ""
+
+/** Untersitzungen je Tab; Default an. */
+const [childrenByTab, setChildrenByTab] = createSignal<Record<string, boolean>>({})
+
+const childrenFor = (id: string): boolean => childrenByTab()[id] ?? true
+
 /** Tab-Titel: `report` ohne, `report-…` mit Uhrzeit als Suffix. */
 function tabTitle(id: string): string {
   if (id === BASE_TAB) return "Token-Verbrauch"
@@ -67,12 +77,20 @@ const tabCache = new Map<string, PanelTab>()
 /**
  * Zuletzt geladener Report je Tab. Der Host mountet das Panel beim Tab-Wechsel
  * neu; ohne Cache liefe `createResource` erneut. Gültig ist ein Eintrag nur bei
- * gleicher Session, Sprache, Zeilenzahl und gleichem Nonce – ein Bump erzwingt
- * so den Neuabruf.
+ * gleicher Session, Sprache, Zeilenzahl, gleichem Modell/Untersitzungs-Schalter
+ * und gleichem Nonce – ein Bump erzwingt so den Neuabruf.
  */
 const cache = new Map<
   string,
-  { session: string; nonce: number; locale: string; answers: number; text: string }
+  {
+    session: string
+    nonce: number
+    locale: string
+    answers: number
+    model: string
+    children: boolean
+    text: string
+  }
 >()
 
 function tabFor(id: string): PanelTab {
@@ -251,30 +269,70 @@ function ReportTable(props: { session: { readonly id: string }; tab: { readonly 
   const locale = uiLocale()
   const optionAnswers = pluginAnswers(ctx.options)
   const answers = () => answersFor(props.tab.id, optionAnswers)
+  const model = () => modelFor(props.tab.id)
+  const children = () => childrenFor(props.tab.id)
 
-  /** Stabiler Schlüssel: Tab-ID, Session-ID, Sprache, Zeilenzahl oder der Nonce dieses Tabs lösen neu aus. */
+  /**
+   * Modell-Liste der Session (optional inkl. Untersitzungen). Wechselt der
+   * Untersitzungs-Schalter, wird neu geladen; ein Modellwechsel nicht.
+   */
+  const [models] = createResource(
+    () => `${props.session.id}|${children()}`,
+    async () => {
+      const result = await ctx.client.rpc(TokenUsage).models({
+        sessionID: props.session.id,
+        includeChildren: children(),
+      })
+      return (result as { models?: string[] }).models ?? []
+    },
+  )
+
+  /** Stabiler Schlüssel: Tab-ID, Session-ID, Sprache, Zeilenzahl, Modell, Untersitzungen oder der Nonce dieses Tabs lösen neu aus. */
   const source = createMemo(
-    () => `${props.tab.id}|${props.session.id}|${locale}|${answers()}|${nonceFor(props.tab.id)}`,
+    () =>
+      `${props.tab.id}|${props.session.id}|${locale}|${answers()}|${model()}|` +
+      `${children()}|${nonceFor(props.tab.id)}`,
   )
 
   const [text] = createResource(source, async () => {
     const sessionID = props.session.id
     const nonce = nonceFor(props.tab.id)
     const limit = answers()
+    const filter = model()
+    const withChildren = children()
     const cached = cache.get(props.tab.id)
     if (
       cached &&
       cached.session === sessionID &&
       cached.nonce === nonce &&
       cached.locale === locale &&
-      cached.answers === limit
+      cached.answers === limit &&
+      cached.model === filter &&
+      cached.children === withChildren
     ) {
       return cached.text
     }
 
-    const result = await ctx.client.rpc(TokenUsage).report({ sessionID, locale, answers: limit })
+    const input: {
+      sessionID: string
+      locale: string
+      answers: number
+      includeChildren: boolean
+      model?: string
+    } = { sessionID, locale, answers: limit, includeChildren: withChildren }
+    if (filter.length > 0) input.model = filter
+
+    const result = await ctx.client.rpc(TokenUsage).report(input)
     const value = (result as { text: string }).text
-    cache.set(props.tab.id, { session: sessionID, nonce, locale, answers: limit, text: value })
+    cache.set(props.tab.id, {
+      session: sessionID,
+      nonce,
+      locale,
+      answers: limit,
+      model: filter,
+      children: withChildren,
+      text: value,
+    })
     return value
   })
 
@@ -285,6 +343,62 @@ function ReportTable(props: { session: { readonly id: string }; tab: { readonly 
     blocks().findIndex(
       (block) => block.kind === "text" && paragraphs(block.text).some(isAnswersHeading),
     ),
+  )
+
+  /** Filterzeile über dem Report: Modellauswahl und Untersitzungs-Schalter. */
+  const filterRow = () => (
+    <div
+      style={{
+        display: "flex",
+        "align-items": "center",
+        gap: "12px",
+        "flex-wrap": "wrap",
+        "margin-bottom": "8px",
+        "font-size": "12px",
+      }}
+    >
+      <label style={{ display: "flex", "align-items": "center", gap: "6px" }}>
+        <span style={{ opacity: 0.75 }}>Modell</span>
+        <select
+          ref={(element) => {
+            // Nach dem Neu-Mounten (Tab-Wechsel) bleibt der Filter im Signal;
+            // der Effekt zieht die Auswahl auf den aktuellen Wert nach.
+            createEffect(() => {
+              element.value = model()
+            })
+          }}
+          value={model()}
+          onChange={(event) =>
+            setModelByTab((current) => ({ ...current, [props.tab.id]: event.currentTarget.value }))
+          }
+          style={{
+            padding: "2px 6px",
+            "font-size": "12px",
+            "max-width": "260px",
+            color: "inherit",
+            background: "var(--surface, transparent)",
+            border: "1px solid var(--border, #ddd)",
+            "border-radius": "4px",
+          }}
+        >
+          <option value="">Alle Modelle</option>
+          <For each={models() ?? []}>{(entry) => <option value={entry}>{entry}</option>}</For>
+        </select>
+      </label>
+      <label style={{ display: "flex", "align-items": "center", gap: "6px" }}>
+        <input
+          type="checkbox"
+          checked={children()}
+          onChange={(event) =>
+            setChildrenByTab((current) => ({
+              ...current,
+              [props.tab.id]: event.currentTarget.checked,
+            }))
+          }
+        />
+        <span>Untersitzungen</span>
+      </label>
+    </div>
   )
 
   const refreshButton = () => (
@@ -314,6 +428,7 @@ function ReportTable(props: { session: { readonly id: string }; tab: { readonly 
 
   return (
     <div style={{ padding: "12px", overflow: "auto", "font-size": "13px", "line-height": "1.5" }}>
+      {filterRow()}
       <Show when={!text.loading && headingBlock() < 0}>
         <div
           style={{
@@ -473,6 +588,8 @@ export default Plugin.define({
       "tokens (Alias: usage) — Panel öffnen bzw. aktualisieren",
       "tokens neu (new) — zusätzliches Panel mit Zeitstempel",
       "tokens 5 — Zeilen pro Tabelle für dieses Panel (1–10)",
+      "tokens model:<id> — nur dieses Modell",
+      "tokens sub — Untersitzungen ein/aus",
     ]
 
     /**
@@ -493,6 +610,8 @@ export default Plugin.define({
             <p style={{ margin: "0" }}>{HELP_LINES[0]}</p>
             <p style={{ margin: "0" }}>{HELP_LINES[1]}</p>
             <p style={{ margin: "0" }}>{HELP_LINES[2]}</p>
+            <p style={{ margin: "0" }}>{HELP_LINES[3]}</p>
+            <p style={{ margin: "0" }}>{HELP_LINES[4]}</p>
           </div>
         </ctx.ui.Dialog>
       ))
@@ -517,14 +636,32 @@ export default Plugin.define({
       }
 
       if (argument.length > 0) {
-        const parsed = /^\d+$/.test(argument) ? Number(argument) : Number.NaN
-        if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_ANSWERS) {
-          showHelp(argument)
-          return
+        // Argumente: Zahl (Zeilen), `model:<id>` (Filter) und `sub`
+        // (Untersitzungen umschalten) – auch kombiniert.
+        let changed = false
+        for (const token of argument.split(/\s+/)) {
+          if (token.length === 0) continue
+          const lower = token.toLowerCase()
+          if (lower === "sub") {
+            setChildrenByTab((current) => ({ ...current, [BASE_TAB]: !childrenFor(BASE_TAB) }))
+            changed = true
+            continue
+          }
+          if (lower.startsWith("model:")) {
+            setModelByTab((current) => ({ ...current, [BASE_TAB]: token.slice(6).trim() }))
+            changed = true
+            continue
+          }
+          const parsed = /^\d+$/.test(token) ? Number(token) : Number.NaN
+          if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_ANSWERS) {
+            showHelp(token)
+            return
+          }
+          setAnswersByTab((current) => ({ ...current, [BASE_TAB]: parsed }))
+          changed = true
         }
 
-        setAnswersByTab((current) => ({ ...current, [BASE_TAB]: parsed }))
-        bump(BASE_TAB)
+        if (changed) bump(BASE_TAB)
         ctx.layout.open(`${ctx.id}:${BASE_TAB}`, session)
         return
       }

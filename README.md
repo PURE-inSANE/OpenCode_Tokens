@@ -23,6 +23,11 @@ locally: no prompt is sent, no model turn is created.
 - **No text commands** – the report is delivered only through the Desktop panel
   and the `TokenUsage.report` RPC. `/tokens-text` and `/usage-text` are not
   registered, because they would create synthetic session messages.
+- **Model filter** – the panel offers a dropdown (`All models` plus the models that
+  occur in the session); `tokens model:<id>` filters the TUI to one model (`id` or
+  `providerID/id`, exact, case-insensitive).
+- **Sub-sessions** – checkbox in the panel (on by default) or `tokens sub` in the
+  TUI: includes every session attached below the current one via `parent_id`.
 - **SQLite first** – the report is computed read-only from the local OpenCode
   database; the client API and a Python script are fallbacks only.
 - **German/English** – labels, numbers and dates follow the selected locale.
@@ -118,6 +123,8 @@ reloaded automatically.
 | `/tokens` | Open or refresh the main report |
 | `/tokens neu` / `/tokens new` | Additional panel with a timestamp (Desktop) |
 | `/tokens 1` to `/tokens 10` | Rows per table (Desktop panel and TUI dialog) |
+| `/tokens model:<id>` | Only this model (`id` or `providerID/id`, exact); empty value shows all again |
+| `/tokens sub` | Toggle sub-sessions (combinable with a row count and a model) |
 | `/tokens ?` / `/tokens help` | Help dialog, no panel/RPC call and no model turn (Desktop and TUI) |
 
 The command palette entry is **Token-Verbrauch anzeigen** (group `Token`). The TUI
@@ -145,6 +152,8 @@ Environment variables:
 | `OPENCODE_DB` | `~/.local/share/opencode/opencode.db` | Path to the SQLite database (TUI and server part) |
 | `TOKEN_USAGE_LOCALE` | `de` | Language/number format of the Python report |
 | `TOKEN_USAGE_ANSWERS` | `3` | Rows for "Last answers"/"Last turns" (1–10), Python path |
+| `TOKEN_USAGE_MODEL` | unset | Model filter of the Python report (exact, `id` or `providerID/id`) |
+| `TOKEN_USAGE_CHILDREN` | `0` | `1` includes sub-sessions in the Python report |
 | `TOKEN_USAGE_PRICE` | unset | JSON prices in USD per 1M tokens for `≈ Cost`, Python path only |
 
 Precedence: RPC input, then plugin options, then environment. The Python fallback also accepts `TOKEN_USAGE_PYTHON` and `TOKEN_USAGE_SCRIPT`.
@@ -157,7 +166,10 @@ $env:TOKEN_USAGE_PRICE = '{"input":0.27,"output":1.1,"cacheRead":0.07,"cacheWrit
 
 ## Report sections
 
-The report starts with `Session: title (id)` and `As of: date time`.
+The report starts with `Session: title (id)`, `As of: date time` and
+`Model: <filter or all>`. With sub-sessions included, a `Sessions: <n> (incl.
+sub-sessions)` line follows; if the filter matches no assistant message, the
+report adds `No data for model <x>` and keeps the tables empty.
 
 ### Last answers
 
@@ -185,7 +197,8 @@ columns summed over all assistant messages of the turn; the running turn with th
 still-streaming message is included. Plus:
 
 - `≈ Cost` – estimate in USD with four decimals (`≈ 0.0760`), from the turn tokens
-  and the session model price. `-` when the model or its prices are unknown.
+  and the session model price. `-` when the model or its prices are unknown or a model
+  filter is active; with sub-sessions the parent model price applies.
 - `tok/s` – output of all assistant messages of the turn / turn duration (from 200 ms), one decimal; `-` under 200 ms or with 0 output.
 - `max · ...` – again the longest turn of the whole session; the line has the same columns, including `tok/s`.
 
@@ -193,8 +206,9 @@ still-streaming message is included. Plus:
 
 `Duration`, `Compute`, `Idle`, `Compute share`, `Answers`, `Avg answer`, followed by the token
 totals in a table with a label column: the `Total` row (`Input`, `Cache-Read`, `Reasoning`, `Output`,
-`CR%`, `Cost`) and the `tok/s` row with the same columns. `Cost` is the exact session cost in USD
-from the session record, not the estimate. The `tok/s` row shows rates over the totals:
+`CR%`, `Cost`) and the `tok/s` row with the same columns. `Cost` is the exact cost of the parent
+session in USD from the session record, not the estimate – an active model filter drops it (`-`),
+because it does not belong to the filtered set. The `tok/s` row shows rates over the totals:
 `Input`/`Cache-Read` as Σ tokens / Σ (`to 1st token` − start), `Reasoning`/`Output` as Σ tokens /
 Σ (end − first token); `-` without a time basis or below 200 ms of time basis. Values from 100 show
 no decimal, smaller ones one (`4,949`, `46.7`); `CR%` and `Cost` stay empty in this row. `Compute`
@@ -203,6 +217,13 @@ is the union of all answer spans (capped at wall time), `Idle = wall - compute`,
 session window (tool-only steps and the running answer included) and `Avg answer` divides
 the summed duration of all bounded answer spans by that count; `Compute` and `Idle` use the
 same bounded spans.
+
+The token totals come from the included (and possibly filtered) assistant messages. With
+sub-sessions every span is clamped to its own session window
+(`time_created`..`time_idle|time_updated`); `Duration` is the window of the parent session and
+`Compute` the sum of the per-session unions. Child sessions may run in parallel, so `Compute` is
+an upper bound of the parent idle time (`Idle` is still at least 0 even when the sum exceeds the
+parent duration).
 
 Three footnotes close the report, one per line: `tok/s` (prefill versus generation time), `CR%`
 (Cache-Read / (Input + Cache-Read)) and `≈ Cost` (estimate from tokens × model price in USD per
@@ -246,9 +267,11 @@ npx tsc --noEmit --skipLibCheck --allowImportingTsExtensions --module esnext --m
 `npm test` runs the parity suite in `test/parity.mjs`: it renders real sessions
 through the TypeScript database engine (`src/report-db.ts`) and through the
 Python fallback (`bin/token_usage.py` in the project) with identical
-environment and compares the Markdown output for both locales (`de`, `en`) and
-`TOKEN_USAGE_ANSWERS` 1 and 3. Deviations are printed as a diff and make the
-command fail (exit code 1).
+environment and compares the Markdown output for both locales (`de`, `en`),
+`TOKEN_USAGE_ANSWERS` 1 and 3, and per session with sub-sessions
+(`TOKEN_USAGE_CHILDREN=1`) and a model filter (`TOKEN_USAGE_MODEL`). Deviations
+are printed as a diff and make the command fail (exit code 1); `children` cases
+of a still-running session tree are reported as `SKIP`.
 
 Prerequisites: Node >= 22.6 (type stripping). Python is optional - if `python`
 or the script is missing, the comparisons are reported as `SKIP` instead of a

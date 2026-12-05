@@ -23,7 +23,11 @@ function unavailableReport(): string {
   ].join("\n")
 }
 
-async function runReport(answers: number): Promise<string> {
+async function runReport(
+  answers: number,
+  model: string | undefined,
+  includeChildren: boolean,
+): Promise<string> {
   let sessionID = (process.env.OPENCODE_SESSION_ID ?? "").trim()
   if (sessionID.length === 0) {
     try {
@@ -44,7 +48,11 @@ async function runReport(answers: number): Promise<string> {
   }
 
   try {
-    const text = (await buildDbReport(sessionID, { answers }))?.replace(/\r\n/g, "\n").trim()
+    const text = (
+      await buildDbReport(sessionID, { answers, model, includeChildren })
+    )
+      ?.replace(/\r\n/g, "\n")
+      .trim()
     if (!text || text.length === 0) return unavailableReport()
     return text
   } catch (error) {
@@ -122,8 +130,15 @@ export default Plugin.define({
     const HELP_LINES = [
       "tokens — Report anzeigen",
       "tokens 5 — Zeilen pro Tabelle (1–10)",
+      "tokens model:<id> — nur dieses Modell",
+      "tokens sub — Untersitzungen ein/aus",
       "tokens ? — diese Hilfe",
     ]
+
+    // Modellfilter und Untersitzungen gelten für folgende Reports; `sub`
+    // schaltet um, `model:` (ohne Wert) hebt den Filter wieder auf.
+    let modelFilter: string | undefined
+    let includeChildren = true
 
     /** Hilfe-Dialog; `invalid` ergänzt das abgelehnte Argument. Kein Modell-Turn. */
     const showHelp = async (invalid?: string): Promise<void> => {
@@ -199,10 +214,23 @@ export default Plugin.define({
             }
 
             let answers = optionAnswers(context.options)
-            if (argument.length > 0) {
-              const parsed = /^\d+$/.test(argument) ? Number(argument) : Number.NaN
+            // Argumente: Zahl (Zeilen), `model:<id>` (Filter) und `sub`
+            // (Untersitzungen umschalten) – auch kombiniert.
+            for (const token of argument.split(/\s+/)) {
+              if (token.length === 0) continue
+              const lower = token.toLowerCase()
+              if (lower === "sub") {
+                includeChildren = !includeChildren
+                continue
+              }
+              if (lower.startsWith("model:")) {
+                const value = token.slice(6).trim()
+                modelFilter = value.length > 0 ? value : undefined
+                continue
+              }
+              const parsed = /^\d+$/.test(token) ? Number(token) : Number.NaN
               if (!Number.isInteger(parsed) || parsed < 1 || parsed > MAX_ANSWERS) {
-                await showHelp(argument).catch(() => {})
+                await showHelp(token).catch(() => {})
                 return
               }
               answers = parsed
@@ -214,7 +242,7 @@ export default Plugin.define({
             }
             running = true
             try {
-              const text = await runReport(answers)
+              const text = await runReport(answers, modelFilter, includeChildren)
               await showReport(text)
             } catch (error) {
               const message = errorText(error)

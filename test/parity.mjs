@@ -4,7 +4,9 @@
  * (`<plugin-root>/bin/token_usage.py`).
  *
  * Für jede Session × Locale (`de`, `en`) × answers (1, 3) werden beide Wege
- * mit identischen Umgebungsvariablen ausgeführt und die Ausgaben verglichen.
+ * mit identischen Umgebungsvariablen ausgeführt und die Ausgaben verglichen –
+ * zusätzlich je Session mit Untersitzungen (`TOKEN_USAGE_CHILDREN=1`) und mit
+ * einem Modellfilter (`TOKEN_USAGE_MODEL`, erstes gefundenes `providerID/id`).
  * Vor dem Vergleich wird nur die `Stand:`/`As of:`-Zeile entfernt, CRLF
  * normalisiert und Trailing-Whitespace je Zeile getrimmt – alles andere muss
  * exakt übereinstimmen.
@@ -17,7 +19,10 @@
  *
  * Aktuell laufende Sessions (letzte Assistant-Nachricht ohne
  * `time.completed`) werden übersprungen: Dort hängt "Dauer" an `Date.now()`,
- * ein Vergleich wäre zwangsläufig flaky.
+ * ein Vergleich wäre zwangsläufig flaky. Dasselbe gilt für die
+ * `children`-Fälle, wenn irgendeine Untersitzung noch streamt; sie werden dann
+ * als `SKIP` gemeldet. Die automatische Auswahl bevorzugt abgeschlossene
+ * Session-Bäume.
  *
  * Fehlt `python` oder das Skript, werden alle Fälle übersprungen (`SKIP`),
  * das ist kein Fehlschlag. Exitcode 0 = kein FAIL, 1 = mindestens ein FAIL.
@@ -131,6 +136,23 @@ async function sessionsFromDb() {
       )
       .all()
     const ids = []
+    const fallback = []
+    const treeComplete = (root) => {
+      const tree = db
+        .prepare(
+          "with recursive tree(id) as (select ? union all select s.id from session_v2 s join tree t on s.parent_id = t.id) select id from tree",
+        )
+        .all(root)
+      for (const child of tree) {
+        const last = db
+          .prepare(
+            "select data from session_message where session_id = ? and type = 'assistant' order by seq desc limit 1",
+          )
+          .get(String(child.id))
+        if (last && !messageTime(last.data).completed) return false
+      }
+      return true
+    }
     for (const row of rows) {
       const id = typeof row.id === "string" ? row.id.trim() : ""
       if (id.length === 0 || Number(row.n) < MIN_ASSISTANT) continue
@@ -141,8 +163,14 @@ async function sessionsFromDb() {
         .get(id)
       if (!last) continue
       if (!messageTime(last.data).completed) continue
-      ids.push(id)
+      // Abgeschlossene Bäume zuerst, damit die `children`-Fälle vergleichbar sind.
+      if (treeComplete(id)) ids.push(id)
+      else fallback.push(id)
       if (ids.length >= AUTO_LIMIT) break
+    }
+    for (const id of fallback) {
+      if (ids.length >= AUTO_LIMIT) break
+      ids.push(id)
     }
     return { ids, reason: undefined }
   } catch (error) {
@@ -201,16 +229,93 @@ async function loadEngine() {
   }
 }
 
-function runPython(sessionID, locale, answers) {
+/**
+ * Zusatzdaten einer Session für die Kombinationen: die vorkommenden Modelle
+ * (`providerID/id`, sortiert) und ob alle Sessions im Baum abgeschlossen sind.
+ * Nur bei abgeschlossenen Bäumen sind die `children`-Fälle reproduzierbar,
+ * weil eine laufende Nachricht `Date.now()` ins Fenster zieht.
+ */
+async function sessionFacts(sessionID) {
+  let DatabaseSync
+  try {
+    ;({ DatabaseSync } = await import("node:sqlite"))
+  } catch {
+    return { models: [], complete: false }
+  }
+  if (!existsSync(DB_PATH)) return { models: [], complete: false }
+  let db
+  try {
+    db = new DatabaseSync(DB_PATH, { readOnly: true })
+    const ids = db
+      .prepare(
+        "with recursive tree(id) as (select ? union all select s.id from session_v2 s join tree t on s.parent_id = t.id) select id from tree",
+      )
+      .all(sessionID)
+      .map((row) => String(row.id))
+    const models = new Set()
+    const counts = new Map()
+    let complete = true
+    for (const id of ids) {
+      const rows = db
+        .prepare("select data from session_message where session_id = ? and type = 'assistant' order by seq")
+        .all(id)
+      if (rows.length > 0 && !messageTime(rows[rows.length - 1].data).completed) complete = false
+      for (const row of rows) {
+        const model = messageModel(row.data)
+        if (!model) continue
+        models.add(model)
+        counts.set(model, (counts.get(model) ?? 0) + 1)
+      }
+    }
+    let primary
+    for (const [model, count] of counts) {
+      if (primary === undefined || count > (counts.get(primary) ?? 0)) primary = model
+    }
+    return { models: [...models].sort(), primary, complete }
+  } catch {
+    return { models: [], complete: false }
+  } finally {
+    if (db) {
+      try {
+        db.close()
+      } catch {
+        // ignorieren
+      }
+    }
+  }
+}
+
+/** `providerID/id` einer Assistant-Nachricht; undefined ohne Modellangabe. */
+function messageModel(data) {
+  try {
+    let text
+    if (typeof data === "string") text = data
+    else if (data instanceof Uint8Array) text = new TextDecoder().decode(data)
+    else text = String(data ?? "")
+    const model = JSON.parse(text)?.model
+    if (!model || typeof model !== "object") return undefined
+    const id = typeof model.id === "string" ? model.id.trim() : ""
+    if (id.length === 0) return undefined
+    const provider = typeof model.providerID === "string" ? model.providerID.trim() : ""
+    return provider.length > 0 ? `${provider}/${id}` : id
+  } catch {
+    return undefined
+  }
+}
+
+function runPython(sessionID, locale, answers, model, children) {
   const env = {
     ...process.env,
     OPENCODE_SESSION_ID: sessionID,
     TOKEN_USAGE_LOCALE: locale,
     TOKEN_USAGE_ANSWERS: String(answers),
     TOKEN_USAGE_PRICE: JSON.stringify(PRICE),
+    TOKEN_USAGE_CHILDREN: children ? "1" : "0",
     PYTHONIOENCODING: "utf-8",
     PYTHONUTF8: "1",
   }
+  if (model) env.TOKEN_USAGE_MODEL = model
+  else delete env.TOKEN_USAGE_MODEL
   const result = spawnSync(PYTHON, [PYTHON_SCRIPT], { env, encoding: "utf8" })
   if (result.error) {
     const code = result.error.code
@@ -225,10 +330,16 @@ function runPython(sessionID, locale, answers) {
 
 const tsLinesCache = new Map()
 
-async function runTs(sessionID, locale, answers) {
-  const key = `${sessionID}|${locale}|${answers}`
+async function runTs(sessionID, locale, answers, model, children) {
+  const key = `${sessionID}|${locale}|${answers}|${model ?? ""}|${children ? 1 : 0}`
   if (tsLinesCache.has(key)) return tsLinesCache.get(key)
-  const text = await buildDbReport(sessionID, { locale, answers, price: PRICE })
+  const text = await buildDbReport(sessionID, {
+    locale,
+    answers,
+    price: PRICE,
+    model,
+    includeChildren: children,
+  })
   const value = typeof text === "string" ? normalize(text) : undefined
   tsLinesCache.set(key, value)
   return value
@@ -279,40 +390,71 @@ async function main() {
   const failures = []
 
   for (const sessionID of sessions) {
+    const facts = pythonProbe
+      ? { models: [], complete: false }
+      : await sessionFacts(sessionID)
+    // Fälle: allein, inkl. Untersitzungen und – falls bekannt – ein konkretes
+    // Modell (Filter gegen `providerID/id`), jeweils mit und ohne Kinder.
+    const cases = [
+      { model: undefined, children: false },
+      { model: undefined, children: true },
+    ]
+    if (facts.primary) {
+      cases.push({ model: facts.primary, children: false })
+      cases.push({ model: facts.primary, children: true })
+    }
+
     for (const locale of LOCALES) {
       for (const answers of ANSWERS) {
-        const label = `${sessionID} ${locale} answers=${answers}`
-        const ts = await runTs(sessionID, locale, answers)
+        for (const testCase of cases) {
+          const label =
+            `${sessionID} ${locale} answers=${answers}` +
+            ` model=${testCase.model ?? "alle"} children=${testCase.children ? 1 : 0}`
+          if (testCase.children && !facts.complete) {
+            skipped++
+            console.log(`SKIP ${label} (Session-Baum läuft noch)`)
+            continue
+          }
 
-        if (ts === undefined) {
-          skipped++
-          console.log(`SKIP ${label} (kein DB-Report für diese Session)`)
-          continue
-        }
+          const ts = await runTs(
+            sessionID,
+            locale,
+            answers,
+            testCase.model,
+            testCase.children,
+          )
 
-        const py = pythonProbe ?? runPython(sessionID, locale, answers)
-        if (py.skipped) {
-          skipped++
-          console.log(`SKIP ${label} (${py.reason})`)
-          continue
-        }
-        if (py.error) {
+          if (ts === undefined) {
+            skipped++
+            console.log(`SKIP ${label} (kein DB-Report für diese Session)`)
+            continue
+          }
+
+          const py =
+            pythonProbe ?? runPython(sessionID, locale, answers, testCase.model, testCase.children)
+          if (py.skipped) {
+            skipped++
+            console.log(`SKIP ${label} (${py.reason})`)
+            continue
+          }
+          if (py.error) {
+            total++
+            failures.push({ label, lines: [`  ${py.error}`] })
+            console.log(`FAIL ${label}`)
+            continue
+          }
+
           total++
-          failures.push({ label, lines: [`  ${py.error}`] })
-          console.log(`FAIL ${label}`)
-          continue
-        }
-
-        total++
-        const tsLines = ts.split("\n")
-        const pyLines = normalize(py.output).split("\n")
-        if (ts === pyLines.join("\n")) {
-          passed++
-          console.log(`PASS ${label}`)
-        } else {
-          const lines = diff(tsLines, pyLines)
-          failures.push({ label, lines })
-          console.log(`FAIL ${label}`)
+          const tsLines = ts.split("\n")
+          const pyLines = normalize(py.output).split("\n")
+          if (ts === pyLines.join("\n")) {
+            passed++
+            console.log(`PASS ${label}`)
+          } else {
+            const lines = diff(tsLines, pyLines)
+            failures.push({ label, lines })
+            console.log(`FAIL ${label}`)
+          }
         }
       }
     }

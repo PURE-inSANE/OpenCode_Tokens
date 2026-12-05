@@ -6,9 +6,14 @@ import { Rpc } from "@opencode/plugin/rpc"
  * `report` liefert die Markdown-Ausgabe des Python-Skripts. Der Aufruf ersetzt
  * den synthetischen Server-Command, damit in Desktop kein Modell-Turn entsteht.
  *
- * `locale` (Sprachteil, z. B. `de`/`en`) und `answers` (Zeilen der Abschnitte
- * „Letzte Antworten“/„Letzte Turns“, 1..10) sind optional; der Server-Part
- * fällt auf seine Plugin-Optionen und danach auf `de`/3 zurück.
+ * `locale` (Sprachteil, z. B. `de`/`en`), `answers` (Zeilen der Abschnitte
+ * „Letzte Antworten“/„Letzte Turns“, 1..10), `model` (Filter gegen `model.id`
+ * oder `providerID/id`, case-insensitiv) und `includeChildren` (Untersitzungen
+ * einbeziehen) sind optional; der Server-Part fällt auf seine Plugin-Optionen
+ * und danach auf `de`/3 bzw. „alle Modelle“ zurück.
+ *
+ * `models` listet die in der Session (optional inkl. Untersitzungen)
+ * vorkommenden Modelle als `providerID/id` – Grundlage der Auswahl im Panel.
  */
 export const TokenUsage = Rpc.define({
   id: "token-usage",
@@ -20,6 +25,8 @@ export const TokenUsage = Rpc.define({
           sessionID: { type: "string" },
           locale: { type: "string" },
           answers: { type: "number" },
+          model: { type: "string" },
+          includeChildren: { type: "boolean" },
         },
         required: ["sessionID"],
         additionalProperties: false,
@@ -28,6 +35,25 @@ export const TokenUsage = Rpc.define({
         type: "object",
         properties: { text: { type: "string" } },
         required: ["text"],
+        additionalProperties: false,
+      },
+    },
+    models: {
+      input: {
+        type: "object",
+        properties: {
+          sessionID: { type: "string" },
+          includeChildren: { type: "boolean" },
+        },
+        required: ["sessionID"],
+        additionalProperties: false,
+      },
+      output: {
+        type: "object",
+        properties: {
+          models: { type: "array", items: { type: "string" } },
+        },
+        required: ["models"],
         additionalProperties: false,
       },
     },

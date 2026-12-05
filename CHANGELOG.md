@@ -6,6 +6,27 @@ Alle wichtigen Änderungen an diesem Projekt. Format nach
 
 ## [Unreleased]
 
+### Hinzugefügt
+
+- Modellfilter (`model`/`TOKEN_USAGE_MODEL`, `tokens model:<id>`): exakter,
+  case-insensitiver Vergleich gegen `model.id` oder `providerID/id`; im
+  Desktop-Panel als Auswahlfeld, im TUI als Argument.
+- Untersitzungen (`includeChildren`/`TOKEN_USAGE_CHILDREN`, `tokens sub`):
+  rekursive Einbeziehung aller Sessions unter `session_v2.parent_id`, im Panel
+  per Checkbox (Default an).
+- RPC `TokenUsage.models` liefert die in der Session (optional inkl.
+  Untersitzungen) vorkommenden Modelle.
+- Kopfzeilen `Modell:` und `Sitzungen:`; Hinweis `Keine Daten für Modell <x>`,
+  wenn der Filter nichts findet.
+
+### Geändert
+
+- Token-Summen, `CR%` und `tok/s` kommen aus den einbezogenen Nachrichten statt
+  aus den Session-Spalten; bei Modellfilter entfällt die exakte Session-Kostenangabe.
+- Zeitkennzahlen je Session geclamped; `Aktivzeit` ist mit Untersitzungen eine
+  Obergrenze (parallele Kind-Sessions).
+- Paritätstest deckt zusätzlich Modellfilter und Untersitzungen ab.
+
 ## [0.2.1] - 2026-12-03
 
 ### Geändert

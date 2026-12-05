@@ -49,12 +49,21 @@ export type SessionTimings = {
 export type ReportInput = {
   sessionID: string
   title: string
-  cost: number
+  /** Exakte Session-Kosten in USD; `null` mit Modellfilter (dann `-`). */
+  cost: number | null
   totals: TokenCounts
   answers: AnswerEntry[]
   turns: TurnEntry[]
   timings: SessionTimings
   now?: Date
+  /** Angezeigter Modellfilter (`id` oder `providerID/id`), `undefined` = alle. */
+  model?: string
+  /** Anzahl einbezogener Sessions; gesetzt, wenn Untersitzungen einbezogen sind. */
+  sessionCount?: number
+  /** `true`, wenn Untersitzungen einbezogen sind (steuert die Kopfzeile). */
+  includeChildren?: boolean
+  /** Gesetzt, wenn der Modellfilter keine Assistant-Nachricht gefunden hat. */
+  noDataModel?: string
 }
 
 /** Preise des Session-Modells in USD pro 1 Mio. Tokens. */
@@ -70,6 +79,13 @@ export type ReportOptions = {
   answers?: number
   /** Ohne Preis bleibt die Turn-Kostenspalte auf `-`. */
   price?: Price
+  /**
+   * Modellfilter: exakter, case-insensitiver Vergleich gegen `model.id` oder
+   * `providerID/id`. Ohne Filter zählen alle Modelle.
+   */
+  model?: string
+  /** Untersitzungen (`session_v2.parent_id`) einbeziehen. Default `false`. */
+  includeChildren?: boolean
 }
 
 export type LocaleCode = "de" | "en"
@@ -146,9 +162,38 @@ export function summarize(spans: number[], wall: number, unionMs: number): Sessi
   return { wall: safeWall, compute, idle, share, count, average }
 }
 
+/**
+ * Kennzahlen über mehrere Sessions (Untersitzungen). `wall` ist das Fenster der
+ * Eltern-Session, `computeMs` die Summe der Vereinigungen je Session. Die
+ * Kind-Sessions können parallel laufen, `Compute` ist daher nur eine Obergrenze
+ * der Eltern-Wartezeit; `Wartezeit = max(0, Dauer - Compute)` bleibt trotzdem
+ * >= 0, weil die Kinder in der Regel im Elternfenster liegen.
+ *
+ * Ohne Untersitzungen entspricht das Ergebnis `summarize(spans, wall, union)`.
+ */
+export function summarizeSessions(
+  spans: number[],
+  wall: number,
+  computeMs: number,
+): SessionTimings {
+  const safeWall = Math.max(0, wall)
+  const compute = Math.max(0, computeMs)
+  const idle = Math.max(0, safeWall - compute)
+  const share = safeWall > 0 ? Math.min(100, pyRound((100 * compute) / safeWall)) : 0
+  const count = spans.length
+  const total = spans.reduce((sum, value) => sum + value, 0)
+  const average = count > 0 ? total / count : 0
+  return { wall: safeWall, compute, idle, share, count, average }
+}
+
 type Labels = {
   session: string
   stand: string
+  model: string
+  all: string
+  sessions: string
+  childrenSuffix: string
+  noModelData: string
   answers: string
   turns: string
   time: string
@@ -176,6 +221,11 @@ const LABELS: Record<LocaleCode, Labels> = {
   de: {
     session: "Sitzung",
     stand: "Stand",
+    model: "Modell",
+    all: "alle",
+    sessions: "Sitzungen",
+    childrenSuffix: "inkl. Untersitzungen",
+    noModelData: "Keine Daten für Modell",
     answers: "Letzte Antworten",
     turns: "Letzte Runden",
     time: "Zeit",
@@ -201,6 +251,11 @@ const LABELS: Record<LocaleCode, Labels> = {
   en: {
     session: "Session",
     stand: "As of",
+    model: "Model",
+    all: "all",
+    sessions: "Sessions",
+    childrenSuffix: "incl. sub-sessions",
+    noModelData: "No data for model",
     answers: "Last answers",
     turns: "Last turns",
     time: "Time",
@@ -514,6 +569,9 @@ export function renderReport(input: ReportInput, options: ReportOptions = {}): s
   const limit = resolveAnswers(options.answers)
   const f = createFormatter(locale)
   const L = LABELS[locale]
+  // Mit Modellfilter ist kein Modellpreis eindeutig zuzuordnen; die
+  // Turn-Schätzung entfällt dann ("-").
+  const price = options.model ? undefined : options.price
 
   const answers = input.answers.slice(-limit).reverse()
   const turns = input.turns.slice(-limit).reverse()
@@ -526,6 +584,11 @@ export function renderReport(input: ReportInput, options: ReportOptions = {}): s
   const lines: string[] = []
   lines.push(`${L.session}: ${input.title || "-"} (${input.sessionID})`)
   lines.push(`${L.stand}: ${f.stamp(input.now ?? new Date())}`)
+  lines.push(`${L.model}: ${input.model && input.model.length > 0 ? input.model : L.all}`)
+  if (input.includeChildren) {
+    lines.push(`${L.sessions}: ${f.int(input.sessionCount ?? 1)} (${L.childrenSuffix})`)
+  }
+  if (input.noDataModel) lines.push(`${L.noModelData} ${input.noDataModel}`)
   lines.push("")
 
   // --- Abschnitt 1: letzte Antworten --------------------------------------
@@ -576,9 +639,9 @@ export function renderReport(input: ReportInput, options: ReportOptions = {}): s
   if (turns.length === 0) {
     lines.push(dashRow(turnHead.length))
   } else {
-    for (const entry of turns) lines.push(tableRow(turnCells(entry, f, turnWrite, options.price)))
+    for (const entry of turns) lines.push(tableRow(turnCells(entry, f, turnWrite, price)))
     lines.push("")
-    lines.push(`${L.max} · ${turnCells(maxTurn!, f, turnWrite, options.price).join(" · ")}`)
+    lines.push(`${L.max} · ${turnCells(maxTurn!, f, turnWrite, price).join(" · ")}`)
   }
   lines.push("")
 
@@ -618,7 +681,7 @@ export function renderReport(input: ReportInput, options: ReportOptions = {}): s
     f.int(totals.reasoning),
     f.int(totals.output),
     f.ratio(totals.cacheRead, totals.input + totals.cacheRead),
-    `${f.fixed(toNumber(input.cost), 4)} USD`,
+    input.cost === null ? "-" : `${f.fixed(toNumber(input.cost), 4)} USD`,
   ]
   if (tokenWrite) tokenCells.push(f.int(totals.cacheWrite))
   lines.push(tableRow(tokenCells))
@@ -642,7 +705,7 @@ export function renderReport(input: ReportInput, options: ReportOptions = {}): s
   lines.push(notes.rate)
   lines.push(notes.cr)
   // Der Kostenhinweis erscheint nur, wenn mindestens eine Turn-Zeile Kosten zeigt.
-  if (turns.some((entry) => turnCost(entry.tokens, options.price) !== null)) lines.push(notes.cost)
+  if (turns.some((entry) => turnCost(entry.tokens, price) !== null)) lines.push(notes.cost)
 
   return lines.join("\n")
 }

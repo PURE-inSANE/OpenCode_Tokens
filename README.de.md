@@ -24,6 +24,11 @@ lokal: Es wird kein Prompt gesendet und kein Modell-Turn erzeugt.
 - **Keine Text-Befehle** – der Report läuft ausschließlich über das Desktop-Panel
   und die RPC `TokenUsage.report`. `/tokens-text` und `/usage-text` sind nicht
   registriert, weil sie synthetische Session-Nachrichten erzeugen würden.
+- **Modellfilter** – das Panel hat ein Auswahlfeld (`Alle Modelle` plus die in der
+  Session vorkommenden Modelle); `tokens model:<id>` filtert im TUI auf ein Modell
+  (`id` oder `providerID/id`, exakt, Groß-/Kleinschreibung egal).
+- **Untersitzungen** – Checkbox im Panel (Default an) bzw. `tokens sub` im TUI:
+  einbezogen werden alle Sessions, die über `parent_id` unter der aktuellen hängen.
 - **SQLite zuerst** – der Report kommt schreibgeschützt aus der lokalen OpenCode-Datenbank; Client-API und Python-Skript sind nur Fallbacks.
 - **Deutsch/Englisch** – Beschriftungen, Zahlen und Datum folgen der gewählten Locale.
 
@@ -119,6 +124,8 @@ Starte OpenCode nach Konfigurationsänderungen neu; überwachte Konfigurationen 
 | `/tokens` | Hauptreport öffnen oder aktualisieren |
 | `/tokens neu` / `/tokens new` | Zusätzliches Panel mit Zeitstempel (Desktop) |
 | `/tokens 1` bis `/tokens 10` | Zeilen pro Tabelle (Desktop-Panel und TUI-Dialog) |
+| `/tokens model:<id>` | Nur dieses Modell (`id` oder `providerID/id`, exakt); ohne Wert wieder alle |
+| `/tokens sub` | Untersitzungen ein-/ausschalten (mit Zahl und Modell kombinierbar) |
 | `/tokens ?` / `/tokens help` | Hilfe-Dialog, kein Panel/RPC-Aufruf und kein Modell-Turn (Desktop und TUI) |
 
 Der Eintrag in der Befehlspalette heißt **Token-Verbrauch anzeigen** (Gruppe
@@ -146,6 +153,8 @@ Umgebungsvariablen:
 | `OPENCODE_DB` | `~/.local/share/opencode/opencode.db` | Pfad zur SQLite-Datenbank (TUI und Server-Part) |
 | `TOKEN_USAGE_LOCALE` | `de` | Sprache/Zahlenformat des Python-Reports |
 | `TOKEN_USAGE_ANSWERS` | `3` | Zeilen für „Letzte Antworten“/„Letzte Runden“ (1–10), Python-Pfad |
+| `TOKEN_USAGE_MODEL` | nicht gesetzt | Modellfilter des Python-Reports (exakt, `id` oder `providerID/id`) |
+| `TOKEN_USAGE_CHILDREN` | `0` | `1` bezieht Untersitzungen in den Python-Report ein |
 | `TOKEN_USAGE_PRICE` | nicht gesetzt | JSON-Preise in USD pro 1M Tokens für `≈ Kosten`, nur Python-Pfad |
 
 Reihenfolge: RPC-Eingabe, dann Plugin-Optionen, dann Umgebung. Der Python-Fallback akzeptiert zusätzlich `TOKEN_USAGE_PYTHON` und `TOKEN_USAGE_SCRIPT`.
@@ -158,7 +167,10 @@ $env:TOKEN_USAGE_PRICE = '{"input":0.27,"output":1.1,"cacheRead":0.07,"cacheWrit
 
 ## Aufbau des Reports
 
-Der Report beginnt mit `Sitzung: Titel (ID)` (Sitzung = Session) und `Stand: Datum Uhrzeit`.
+Der Report beginnt mit `Sitzung: Titel (ID)` (Sitzung = Session), `Stand: Datum Uhrzeit` und
+`Modell: <Filter oder alle>`. Sind Untersitzungen einbezogen, folgt `Sitzungen: <n>
+(inkl. Untersitzungen)`; findet der Filter keine Assistant-Nachricht, zusätzlich `Keine
+Daten für Modell <x>` bei sonst leeren Tabellen.
 
 ### Letzte Antworten
 
@@ -186,7 +198,7 @@ Assistant-Antwort vor der nächsten User-Nachricht. Die Tabelle zeigt die letzte
 Assistant-Nachrichten der Runde; die laufende Runde mit der noch streamenden
 Nachricht ist enthalten. Plus:
 
-- `≈ Kosten` – Schätzung in USD mit vier Dezimalen (`≈ 0,0760`) aus den Tokens der Runde und dem Modellpreis; `-`, wenn Modell oder Preise unbekannt sind.
+- `≈ Kosten` – Schätzung in USD mit vier Dezimalen (`≈ 0,0760`) aus den Tokens der Runde und dem Modellpreis; `-`, wenn Modell oder Preise unbekannt sind bzw. ein Modellfilter aktiv ist. Mit Untersitzungen gilt der Preis des Eltern-Modells.
 - `tok/s` – Output aller Assistant-Nachrichten der Runde / Dauer der Runde (ab 200 ms), eine Dezimale; `-` bei Dauer unter 200 ms oder Output 0.
 - `max · ...` – wieder die längste Runde der gesamten Sitzung; der Absatz enthält dieselben Spalten inklusive `tok/s`.
 
@@ -195,7 +207,8 @@ Nachricht ist enthalten. Plus:
 `Dauer`, `Aktivzeit` (Compute), `Wartezeit` (Idle), `Aktivanteil`, `Antworten`, `Ø Antwort`, danach die
 Token-Summen als Tabelle mit Label-Spalte: die Zeile `Summe` (`Input`, `Cache-Read`, `Reasoning`,
 `Output`, `CR%`, `Kosten`) und die Zeile `tok/s` mit denselben Spalten. `Kosten` ist der exakte Wert
-der Sitzung in USD aus dem Datensatz der Sitzung, nicht die Schätzung. Die `tok/s`-Zeile zeigt Raten
+der Eltern-Sitzung in USD aus dem Datensatz der Sitzung, nicht die Schätzung – bei aktivem
+Modellfilter entfällt er (`-`), weil er nicht zum Filter gehört. Die `tok/s`-Zeile zeigt Raten
 über die Summen: `Input`/`Cache-Read` als Σ Tokens / Σ (`bis 1. Token` − Start), `Reasoning`/`Output`
 als Σ Tokens / Σ (Ende − erster Token); `-` ohne Zeitbasis oder bei weniger als 200 ms Zeitbasis.
 Werte ab 100 stehen ohne Dezimale, kleinere mit einer (`4.949`, `46,7`); `CR%` und `Kosten` bleiben in
@@ -204,6 +217,13 @@ dieser Zeile leer. `Aktivzeit` ist die Vereinigung aller Antwort-Spannen (begren
 begrenzten Antwort-Spannen im Session-Fenster (Tool-only-Schritte und die laufende Antwort
 eingeschlossen); `Ø Antwort` teilt die Summe aller begrenzten Antwort-Spannen durch diese
 Anzahl, während `Aktivzeit` und `Wartezeit` dieselben begrenzten Spannen nutzen.
+
+Die Token-Summen kommen aus den einbezogenen (und ggf. gefilterten) Assistant-Nachrichten. Mit
+Untersitzungen werden die Spannen je Session auf deren eigenes Fenster
+(`time_created`..`time_idle|time_updated`) begrenzt; `Dauer` ist das Fenster der Eltern-Session,
+`Aktivzeit` die Summe der Vereinigungen je Session. Kind-Sessions können parallel laufen,
+`Aktivzeit` ist daher eine Obergrenze der Eltern-Wartezeit (die Summe kann die Eltern-Dauer
+überschreiten, `Wartezeit` bleibt aber mindestens 0).
 
 Am Report-Ende stehen drei Fußnoten, eine pro Zeile: `tok/s` (Prefill- versus Generierungszeit),
 `CR%` (Cache-Read / (Input + Cache-Read)) und `≈ Kosten` (Schätzung aus Tokens × Modellpreis in USD
@@ -248,8 +268,10 @@ npx tsc --noEmit --skipLibCheck --allowImportingTsExtensions --module esnext --m
 über die TypeScript-DB-Engine (`src/report-db.ts`) und über den Python-Fallback
 (`bin/token_usage.py` im Projekt) mit identischer Umgebung gerendert; die
 Markdown-Ausgabe wird für beide Locales (`de`, `en`) und `TOKEN_USAGE_ANSWERS`
-1 und 3 verglichen. Abweichungen werden als Diff ausgegeben und lassen den
-Befehl fehlschlagen (Exitcode 1).
+1 und 3 sowie je Session mit Untersitzungen (`TOKEN_USAGE_CHILDREN=1`) und
+einem Modellfilter (`TOKEN_USAGE_MODEL`) verglichen. Abweichungen werden als Diff
+ausgegeben und lassen den Befehl fehlschlagen (Exitcode 1); `children`-Fälle
+eines noch laufenden Session-Baums werden als `SKIP` gemeldet.
 
 Voraussetzungen: Node >= 22.6 (Type-Stripping). Python ist optional - fehlt
 `python` oder das Skript, werden die Vergleiche als `SKIP` gemeldet statt als

@@ -26,6 +26,8 @@ modèle n'est créé.
   et la RPC `TokenUsage.report`. `/tokens-text` et `/usage-text` ne sont pas
   enregistrés, car ils créeraient des messages de session synthétiques.
 - **SQLite d'abord** – le rapport vient en lecture seule de la base locale d'OpenCode ; l'API client et le script Python ne sont que des replis.
+- **Filtre de modèle** – le panneau propose une liste (`All models` plus les modèles présents dans la session) ; `tokens model:<id>` filtre le TUI sur un modèle (`id` ou `providerID/id`, exact, insensible à la casse).
+- **Sous-sessions** – case à cocher dans le panneau (activée par défaut) ou `tokens sub` dans le TUI : inclut toutes les sessions rattachées via `parent_id`.
 - **Allemand/Anglais** – libellés, nombres et dates suivent la locale choisie.
 
 ![Token usage panel](docs/screenshots/OpenCode_Token-usage_Panel_DE.png)
@@ -122,6 +124,8 @@ Redémarrez OpenCode après une modification de configuration ; les configuratio
 | `/tokens` | Ouvre ou actualise le rapport principal |
 | `/tokens neu` / `/tokens new` | Panneau supplémentaire horodaté (Desktop) |
 | `/tokens 1` à `/tokens 10` | Lignes par tableau (panneau Desktop et dialogue TUI) |
+| `/tokens model:<id>` | Uniquement ce modèle (`id` ou `providerID/id`, exact) ; valeur vide = tous |
+| `/tokens sub` | Active/désactive les sous-sessions (combinable avec un nombre et un modèle) |
 | `/tokens ?` / `/tokens help` | Aide, sans panneau, sans RPC et sans tour de modèle (Desktop et TUI) |
 
 L'entrée de la palette est **Token-Verbrauch anzeigen** (groupe `Token`). La
@@ -149,6 +153,8 @@ Variables d'environnement :
 | `OPENCODE_DB` | `~/.local/share/opencode/opencode.db` | Chemin de la base SQLite (TUI et partie serveur) |
 | `TOKEN_USAGE_LOCALE` | `de` | Langue/format du rapport Python |
 | `TOKEN_USAGE_ANSWERS` | `3` | Lignes pour `Last answers`/`Last turns` (1–10), chemin Python |
+| `TOKEN_USAGE_MODEL` | non défini | Filtre de modèle du rapport Python (exact, `id` ou `providerID/id`) |
+| `TOKEN_USAGE_CHILDREN` | `0` | `1` inclut les sous-sessions dans le rapport Python |
 | `TOKEN_USAGE_PRICE` | non défini | Prix JSON en USD par 1M tokens pour `≈ Cost`, chemin Python uniquement |
 
 Ordre de priorité : entrée RPC, puis options du plugin, puis environnement. Le repli Python accepte aussi `TOKEN_USAGE_PYTHON` et `TOKEN_USAGE_SCRIPT`.
@@ -161,8 +167,12 @@ $env:TOKEN_USAGE_PRICE = '{"input":0.27,"output":1.1,"cacheRead":0.07,"cacheWrit
 
 ## Structure du rapport
 
-Le rapport commence par `Session: titre (id)` et `As of: date heure`. Il n'existe qu'en
-allemand et en anglais ; les noms de colonnes ci-dessous sont ceux de la locale anglaise.
+Le rapport commence par `Session: titre (id)`, `As of: date heure` et
+`Model: <filtre ou all>`. Si les sous-sessions sont incluses, la ligne
+`Sessions: <n> (incl. sub-sessions)` suit ; si le filtre ne trouve aucun message
+assistant, `No data for model <x>` s'ajoute et les tableaux restent vides. Il
+n'existe qu'en allemand et en anglais ; les noms de colonnes ci-dessous sont ceux
+de la locale anglaise.
 
 ### Last answers
 
@@ -190,7 +200,7 @@ derniers tours avec les mêmes colonnes de tokens, additionnées sur tous les
 messages assistant du tour ; le tour en cours avec le message encore en streaming
 est inclus. S'y ajoutent :
 
-- `≈ Cost` – estimation en USD avec quatre décimales (`≈ 0.0760`) à partir des tokens du tour et du prix du modèle ; `-` si le modèle ou ses prix sont inconnus.
+- `≈ Cost` – estimation en USD avec quatre décimales (`≈ 0.0760`) à partir des tokens du tour et du prix du modèle ; `-` si le modèle ou ses prix sont inconnus ou si un filtre de modèle est actif. Avec des sous-sessions, le prix du modèle parent s'applique.
 - `tok/s` – output de tous les messages assistant du tour / durée du tour (à partir de 200 ms), une décimale ; `-` sous 200 ms ou si l'output est 0.
 - `max · ...` – de nouveau le tour le plus long de toute la session ; la ligne reprend les mêmes colonnes, `tok/s` inclus.
 
@@ -199,7 +209,8 @@ est inclus. S'y ajoutent :
 `Duration`, `Compute`, `Idle`, `Compute share`, `Answers`, `Avg answer`, puis les totaux de tokens
 dans un tableau avec colonne de libellé : la ligne `Total` (`Input`, `Cache-Read`, `Reasoning`,
 `Output`, `CR%`, `Cost`) et la ligne `tok/s` avec les mêmes colonnes. `Cost` est le coût exact de la
-session en USD issu de l'enregistrement de session, pas l'estimation. La ligne `tok/s` affiche des
+session parente en USD issu de l'enregistrement de session, pas l'estimation – un filtre de modèle
+actif le supprime (`-`), car il ne correspond pas au sous-ensemble filtré. La ligne `tok/s` affiche des
 débits calculés sur les totaux : `Input`/`Cache-Read` = Σ tokens / Σ (`to 1st token` − début),
 `Reasoning`/`Output` = Σ tokens / Σ (fin − premier token) ; `-` sans base temporelle ou sous 200 ms
 de base temporelle. Les valeurs dès 100 s'affichent sans décimale, les plus petites avec une
@@ -209,6 +220,12 @@ plus 100 %. `Answers` compte toutes les plages de réponse bornées de la fenêt
 (étapes tool-only et réponse en cours incluses) et `Avg answer` divise la durée cumulée de
 toutes les plages de réponse bornées par ce nombre ; `Compute` et `Idle` utilisent ces
 mêmes plages bornées.
+
+Les totaux de tokens proviennent des messages assistant inclus (et éventuellement filtrés). Avec
+les sous-sessions, chaque plage est bornée à la fenêtre de sa propre session
+(`time_created`..`time_idle|time_updated`) ; `Duration` est la fenêtre de la session parente et
+`Compute` la somme des unions par session. Les sessions enfants peuvent tourner en parallèle :
+`Compute` est donc une borne supérieure du temps d'attente du parent (`Idle` reste au moins 0).
 
 Trois notes de bas de page closent le rapport, une par ligne : `tok/s` (temps de préremplissage
 contre temps de génération), `CR%` (Cache-Read / (Input + Cache-Read)) et `≈ Cost` (estimation à
@@ -250,9 +267,11 @@ npx tsc --noEmit --skipLibCheck --allowImportingTsExtensions --module esnext --m
 `npm test` lance la suite de parité `test/parity.mjs` : de vraies sessions sont
 rendues via le moteur TypeScript (`src/report-db.ts`) et via le fallback Python
 (`bin/token_usage.py` dans le projet) avec un environnement identique, puis
-la sortie Markdown est comparée pour les deux locales (`de`, `en`) et
-`TOKEN_USAGE_ANSWERS` 1 et 3. Les écarts sont affichés sous forme de diff et
-font échouer la commande (code de sortie 1).
+la sortie Markdown est comparée pour les deux locales (`de`, `en`),
+`TOKEN_USAGE_ANSWERS` 1 et 3, ainsi que par session avec sous-sessions
+(`TOKEN_USAGE_CHILDREN=1`) et un filtre de modèle (`TOKEN_USAGE_MODEL`). Les
+écarts sont affichés sous forme de diff et font échouer la commande (code de
+sortie 1) ; les cas `children` d'une arborescence encore active sont marqués `SKIP`.
 
 Prérequis : Node >= 22.6 (type stripping). Python est optionnel - si `python` ou
 le script manque, les comparaisons sont marquées `SKIP` au lieu d'échouer. Les

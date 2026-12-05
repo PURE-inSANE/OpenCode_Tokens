@@ -7,14 +7,21 @@ Environment:
 - OPENCODE_SESSION_ID: session to report (default: most recently updated).
 - TOKEN_USAGE_LOCALE:  "de" (default) or "en".
 - TOKEN_USAGE_ANSWERS: rows in "Letzte Antworten"/"Letzte Turns" (1..10, default 3).
+- TOKEN_USAGE_MODEL:   model filter, exact (case-insensitive) against `model.id`
+  or `providerID/id` of the assistant messages. Unset/empty = all models.
+- TOKEN_USAGE_CHILDREN: "1"/"true" includes sub-sessions (`session_v2.parent_id`),
+  otherwise only the session itself (default 0).
 - TOKEN_USAGE_PRICE:   JSON prices for the turn cost column in USD per 1M
   tokens, e.g. {"input": 0.27, "output": 1.1, "cacheRead": 0.07,
   "cacheWrite": 0.27}. Without it the column shows "-".
 
 Layout and formatting mirror `src/render.ts`; keep both in sync. "Letzte
-Antworten" lists every bounded assistant span in the session window (including
-the running message) and "Antworten" counts the same set; "Ø Antwort" divides
-the summed span duration by that count. Compute/idle use all bounded spans.
+Antworten" lists every bounded assistant span of the included sessions
+(including the running message) and "Antworten" counts the same set; "Ø Antwort"
+divides the summed span duration by that count. Tokens come from the included
+(filtered) messages. "Dauer" is the parent session window, "Aktivzeit" the sum
+of the per-session unions - with sub-sessions a compute upper bound, because
+children may run in parallel. Compute/idle use all bounded spans.
 """
 import json
 import os
@@ -32,6 +39,11 @@ LABELS = {
     "de": {
         "session": "Sitzung",
         "stand": "Stand",
+        "model": "Modell",
+        "all": "alle",
+        "sessions": "Sitzungen",
+        "children_suffix": "inkl. Untersitzungen",
+        "no_model_data": "Keine Daten für Modell",
         "answers": "Letzte Antworten",
         "turns": "Letzte Runden",
         "time": "Zeit",
@@ -57,6 +69,11 @@ LABELS = {
     "en": {
         "session": "Session",
         "stand": "As of",
+        "model": "Model",
+        "all": "all",
+        "sessions": "Sessions",
+        "children_suffix": "incl. sub-sessions",
+        "no_model_data": "No data for model",
         "answers": "Last answers",
         "turns": "Last turns",
         "time": "Time",
@@ -116,6 +133,18 @@ def resolve_answers():
     except (TypeError, ValueError):
         return DEFAULT_ANSWERS
     return max(1, min(MAX_ANSWERS, value))
+
+
+def resolve_model():
+    """Modellfilter (`id` oder `providerID/id`), None = alle Modelle."""
+    raw = (os.environ.get("TOKEN_USAGE_MODEL") or "").strip()
+    return raw or None
+
+
+def resolve_children():
+    """Untersitzungen einbeziehen (`TOKEN_USAGE_CHILDREN=1`), Default aus."""
+    raw = (os.environ.get("TOKEN_USAGE_CHILDREN") or "").strip().lower()
+    return raw in ("1", "true", "yes", "on")
 
 
 def price_env():
@@ -293,6 +322,70 @@ def msg_tokens(raw):
     }
 
 
+def session_tree(con, sid, include_children):
+    """Session selbst und – optional – alle Untersitzungen (rekursive CTE)."""
+    if not include_children:
+        return [sid]
+    rows = con.execute(
+        "with recursive tree(id) as ("
+        "select ? union all "
+        "select s.id from session_v2 s join tree t on s.parent_id = t.id"
+        ") select id from tree",
+        (sid,),
+    ).fetchall()
+    ids = []
+    seen = set()
+    for (raw,) in rows:
+        value = raw.strip() if isinstance(raw, str) else ""
+        if not value or value in seen:
+            continue
+        seen.add(value)
+        ids.append(value)
+    return ids or [sid]
+
+
+def session_meta(con, sid):
+    """Titel, Kosten und Zeitfenster einer Session; None wenn unbekannt."""
+    row = con.execute(
+        "select id, title, cost, time_created, time_updated, time_idle"
+        " from session_v2 where id=?",
+        (sid,),
+    ).fetchone()
+    if not row:
+        return None
+    return {
+        "id": row[0],
+        "title": row[1],
+        "cost": row[2],
+        "created": row[3],
+        "updated": row[4],
+        "idle": row[5],
+    }
+
+
+def model_key(raw):
+    """`providerID/id` und `id` einer Nachricht; None ohne Modellangabe."""
+    model = msg_json(raw).get("model")
+    if not isinstance(model, dict):
+        return None
+    mid = model.get("id")
+    mid = mid.strip() if isinstance(mid, str) else ""
+    if not mid:
+        return None
+    provider = model.get("providerID")
+    provider = provider.strip() if isinstance(provider, str) else ""
+    return (provider + "/" + mid if provider else mid, mid)
+
+
+def matches_model(raw, target):
+    """Exakter, case-insensitiver Vergleich gegen `providerID/id` oder `id`."""
+    entry = model_key(raw)
+    if not entry:
+        return False
+    key, mid = entry
+    return key.lower() == target or mid.lower() == target
+
+
 def turn_cost(tokens, price):
     if not price:
         return None
@@ -420,7 +513,11 @@ def longest_of(entries):
 def main():
     locale = resolve_locale()
     limit = resolve_answers()
-    price = price_env()
+    model_filter = resolve_model()
+    include_children = resolve_children()
+    target = model_filter.lower() if model_filter else None
+    # Mit Modellfilter ist kein Modellpreis eindeutig zuzuordnen.
+    price = None if target else price_env()
     labels = LABELS[locale]
     fmt = Fmt(locale)
 
@@ -433,143 +530,157 @@ def main():
         print("Keine Session gefunden.")
         return 1
 
-    found = con.execute(
-        "select title, cost, tokens_input, tokens_output, tokens_reasoning,"
-        " tokens_cache_read, tokens_cache_write, time_created, time_updated,"
-        " time_idle from session_v2 where id=?",
-        (sid,),
-    ).fetchone()
-    if not found:
+    parent = session_meta(con, sid)
+    if not parent:
         print(f"Session nicht in der Datenbank: {sid}")
         return 1
-    (title, cost, t_in, t_out, t_reason, t_cread, t_cwrite,
-     t_created, t_updated, t_idle) = found
+    title = parent["title"]
+    cost = parent["cost"]
     now = int(clock.time() * 1000)
 
-    totals = {
-        "input": float(t_in or 0),
-        "output": float(t_out or 0),
-        "reasoning": float(t_reason or 0),
-        "cache_read": float(t_cread or 0),
-        "cache_write": float(t_cwrite or 0),
-    }
+    ids = session_tree(con, sid, include_children)
 
-    msgs = con.execute(
-        "select data, time_created, time_updated, seq from session_message"
-        " where session_id=? and type='assistant' order by seq",
-        (sid,),
-    ).fetchall()
-
-    user_msgs = con.execute(
-        "select data, time_created, seq from session_message"
-        " where session_id=? and type='user' order by seq",
-        (sid,),
-    ).fetchall()
-
-    # --- session window ---------------------------------------------------
-    last_t = msg_time(msgs[-1][0]) if msgs else {}
-    streaming = bool(msgs) and not last_t.get("completed")
-    window_start = t_created or 0
-    window_end = now if streaming else (t_idle or t_updated or now)
-    if not window_start:
-        window_start = window_end
-    if window_end < window_start:
-        window_end = window_start
-
-    def clamp(start, end):
-        """Begrenzt eine Spanne auf das Session-Fenster; None wenn leer."""
-        try:
-            s = max(int(start), window_start)
-            e = min(int(end), window_end)
-        except (TypeError, ValueError):
-            return None
-        return (s, e) if e > s else None
-
-    # --- assistant messages: clamped span + tokens ------------------------
-    raw = []
-    last_index = len(msgs) - 1
-    for idx, (data, mc, mu, seq) in enumerate(msgs):
-        t = msg_time(data)
-        start = t.get("created") or mc
-        end = t.get("completed") or mu or (now if idx == last_index and streaming else 0)
-        interval = clamp(start, end) if start and end else None
-        try:
-            raw_first = int(t.get("firstToken") or 0)
-        except (TypeError, ValueError):
-            raw_first = 0
-        raw.append(
-            {
-                "seq": seq or 0,
-                "interval": interval,
-                "first": max(raw_first, interval[0]) if raw_first > 0 and interval else None,
-                "tokens": msg_tokens(data),
-            }
-        )
-
+    totals = empty_tokens()
     answers = []
-    spans = []
-    intervals = []
-    for entry in raw:
-        if not entry["interval"]:
-            continue
-        start, end = entry["interval"]
-        answers.append(
-            {
-                "start": start,
-                "end": end,
-                "first": entry["first"],
-                "tokens": entry["tokens"],
-            }
-        )
-        spans.append(end - start)
-        intervals.append(entry["interval"])
-
-    # --- turns: user message up to the last answer before it --------------
-    events = []
-    for data, mc, seq in user_msgs:
-        t = msg_time(data)
-        events.append((seq or 0, 0, t.get("created") or mc, None))
-    for entry in raw:
-        events.append((entry["seq"], 1, None, entry))
-    events.sort(key=lambda item: item[0])
-
     turns = []
-    turn = None
+    spans = []
+    compute = 0
+    matched = 0
+    wall = 0
 
-    def close_turn():
-        nonlocal turn
-        if turn is None:
-            return
-        if turn["start"] is not None and turn["end"] is not None and turn["end"] > turn["start"]:
-            turns.append(turn)
+    for current in ids:
+        meta = parent if current == sid else session_meta(con, current)
+        if meta is None:
+            continue
+
+        msgs = con.execute(
+            "select data, time_created, time_updated, seq from session_message"
+            " where session_id=? and type='assistant' order by seq",
+            (current,),
+        ).fetchall()
+
+        user_msgs = con.execute(
+            "select data, time_created, seq from session_message"
+            " where session_id=? and type='user' order by seq",
+            (current,),
+        ).fetchall()
+
+        # --- session window -----------------------------------------------
+        # Streaming wird an der letzten Nachricht der Session erkannt – auch
+        # mit Modellfilter, damit das Fenster dem echten Zustand folgt.
+        last_t = msg_time(msgs[-1][0]) if msgs else {}
+        streaming = bool(msgs) and not last_t.get("completed")
+        window_start = meta["created"] or 0
+        window_end = now if streaming else (meta["idle"] or meta["updated"] or now)
+        if not window_start:
+            window_start = window_end
+        if window_end < window_start:
+            window_end = window_start
+        if current == sid:
+            wall = max(0, window_end - window_start)
+
+        def clamp(start, end, ws=window_start, we=window_end):
+            """Begrenzt eine Spanne auf das Session-Fenster; None wenn leer."""
+            try:
+                s = max(int(start), ws)
+                e = min(int(end), we)
+            except (TypeError, ValueError):
+                return None
+            return (s, e) if e > s else None
+
+        # --- assistant messages: clamped span + tokens --------------------
+        raw = []
+        last_index = len(msgs) - 1
+        for idx, (data, mc, mu, seq) in enumerate(msgs):
+            if target and not matches_model(data, target):
+                continue
+            matched += 1
+            t = msg_time(data)
+            start = t.get("created") or mc
+            end = t.get("completed") or mu or (now if idx == last_index and streaming else 0)
+            interval = clamp(start, end) if start and end else None
+            try:
+                raw_first = int(t.get("firstToken") or 0)
+            except (TypeError, ValueError):
+                raw_first = 0
+            tokens = msg_tokens(data)
+            add_tokens(totals, tokens)
+            raw.append(
+                {
+                    "seq": seq or 0,
+                    "interval": interval,
+                    "first": max(raw_first, interval[0]) if raw_first > 0 and interval else None,
+                    "tokens": tokens,
+                }
+            )
+
+        intervals = []
+        for entry in raw:
+            if not entry["interval"]:
+                continue
+            start, end = entry["interval"]
+            answers.append(
+                {
+                    "start": start,
+                    "end": end,
+                    "first": entry["first"],
+                    "tokens": entry["tokens"],
+                }
+            )
+            spans.append(end - start)
+            intervals.append(entry["interval"])
+
+        # Compute je Session; Kind-Sessions können parallel laufen, die Summe
+        # ist daher eine Obergrenze der Eltern-Wartezeit.
+        merged = []
+        for s, e in sorted(intervals):
+            if merged and s <= merged[-1][1]:
+                if e > merged[-1][1]:
+                    merged[-1][1] = e
+            else:
+                merged.append([s, e])
+        compute += sum(e - s for s, e in merged)
+
+        # --- turns: user message up to the last answer before it ----------
+        events = []
+        for data, mc, seq in user_msgs:
+            t = msg_time(data)
+            events.append((seq or 0, 0, t.get("created") or mc, None))
+        for entry in raw:
+            events.append((entry["seq"], 1, None, entry))
+        events.sort(key=lambda item: item[0])
+
         turn = None
 
-    for _seq, kind, _at, entry in events:
-        if kind == 0:
-            close_turn()
-            turn = {"start": None, "end": None, "tokens": empty_tokens()}
-            continue
-        if turn is None or entry is None:
-            continue
-        add_tokens(turn["tokens"], entry["tokens"])
-        if not entry["interval"]:
-            continue
-        if turn["start"] is None:
-            turn["start"] = entry["interval"][0]
-        turn["end"] = entry["interval"][1]
-    close_turn()
+        def close_turn():
+            nonlocal turn
+            if turn is None:
+                return
+            if turn["start"] is not None and turn["end"] is not None and turn["end"] > turn["start"]:
+                turns.append(turn)
+            turn = None
 
-    wall = max(0, window_end - window_start)
+        for _seq, kind, _at, entry in events:
+            if kind == 0:
+                close_turn()
+                turn = {"start": None, "end": None, "tokens": empty_tokens()}
+                continue
+            if turn is None or entry is None:
+                continue
+            add_tokens(turn["tokens"], entry["tokens"])
+            if not entry["interval"]:
+                continue
+            if turn["start"] is None:
+                turn["start"] = entry["interval"][0]
+            turn["end"] = entry["interval"][1]
+        close_turn()
 
-    merged = []
-    for s, e in sorted(intervals):
-        if merged and s <= merged[-1][1]:
-            if e > merged[-1][1]:
-                merged[-1][1] = e
-        else:
-            merged.append([s, e])
-    union = sum(e - s for s, e in merged)
-    compute = min(max(0, union), wall)
+    # Listen über alle einbezogenen Sessions chronologisch; das Limit greift
+    # beim Rendern auf die jeweils letzten Einträge.
+    answers.sort(key=lambda entry: entry["start"])
+    turns.sort(key=lambda entry: entry["start"])
+
+    compute = max(0, compute)
     idle = max(0, wall - compute)
     share = min(100, round(100.0 * compute / wall)) if wall > 0 else 0
     # `Antworten` zählt alle begrenzten Spannen; `Ø Antwort` nutzt dieselbe Basis.
@@ -579,6 +690,18 @@ def main():
     out = []
     out.append(f"{labels['session']}: {title or '-'} ({sid})")
     out.append(f"{labels['stand']}: {fmt.stamp()}")
+    out.append(labels["model"] + ": " + (model_filter or labels["all"]))
+    if include_children:
+        out.append(
+            labels["sessions"]
+            + ": "
+            + fmt.int(len(ids))
+            + " ("
+            + labels["children_suffix"]
+            + ")"
+        )
+    if target and matched == 0:
+        out.append(labels["no_model_data"] + " " + model_filter)
     out.append("")
 
     # --- section 1: last answers ------------------------------------------
@@ -699,7 +822,7 @@ def main():
         fmt.int(totals["reasoning"]),
         fmt.int(totals["output"]),
         fmt.ratio(totals["cache_read"], totals["input"] + totals["cache_read"]),
-        fmt.fixed(cost or 0, 4) + " USD",
+        "-" if target else fmt.fixed(cost or 0, 4) + " USD",
     ]
     if write:
         cells.append(fmt.int(totals["cache_write"]))

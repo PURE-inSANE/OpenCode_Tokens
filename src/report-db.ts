@@ -9,6 +9,11 @@
  * fällt auf die Client-API bzw. das Python-Skript zurück. Der TUI-Part nutzt
  * `buildDbReport` direkt und ermittelt die Session über `latestSessionId`.
  *
+ * `ReportOptions.model` filtert Assistant-Nachrichten exakt (case-insensitiv)
+ * gegen `model.id` oder `providerID/id`; `ReportOptions.includeChildren` bezieht
+ * alle Untersitzungen über eine rekursive CTE auf `session_v2.parent_id` ein.
+ * `sessionModels` liefert die vorkommenden Modelle für die Auswahl im GUI.
+ *
  * Das eigentliche Layout erzeugt `src/render.ts`; hier werden nur die
  * Datenstrukturen (`ReportInput`) aus den Datenbankzeilen gebaut.
  */
@@ -20,7 +25,7 @@ import {
   addTokens,
   emptyTokens,
   renderReport,
-  summarize,
+  summarizeSessions,
   unionLength,
   type AnswerEntry,
   type ReportInput,
@@ -145,142 +150,256 @@ type RawAnswer = {
   tokens: TokenCounts
 }
 
-function reportData(db: DatabaseHandle, sessionID: string): ReportInput | undefined {
-  const session = db
-    .prepare(
-      "select title, cost, tokens_input, tokens_output, tokens_reasoning, tokens_cache_read, tokens_cache_write, time_created, time_updated, time_idle from session_v2 where id = ?",
-    )
-    .get(sessionID)
-  if (!session) return undefined
+/** Felder einer Session, die der Report braucht (Eltern- und Kind-Sessions). */
+type SessionMeta = {
+  id: string
+  title: string
+  cost: number
+  created: number
+  updated: number
+  idle: number
+}
 
-  const title = typeof session.title === "string" ? session.title : ""
-  const totals: TokenCounts = {
-    input: toNumber(session.tokens_input),
-    output: toNumber(session.tokens_output),
-    reasoning: toNumber(session.tokens_reasoning),
-    cacheRead: toNumber(session.tokens_cache_read),
-    cacheWrite: toNumber(session.tokens_cache_write),
+const SESSION_COLUMNS =
+  "id, title, cost, time_created, time_updated, time_idle"
+
+function readSession(db: DatabaseHandle, sessionID: string): SessionMeta | undefined {
+  const row = db
+    .prepare(`select ${SESSION_COLUMNS} from session_v2 where id = ?`)
+    .get(sessionID)
+  if (!row) return undefined
+  return {
+    id: typeof row.id === "string" ? row.id : sessionID,
+    title: typeof row.title === "string" ? row.title : "",
+    cost: toNumber(row.cost),
+    created: toNumber(row.time_created),
+    updated: toNumber(row.time_updated),
+    idle: toNumber(row.time_idle),
   }
-  const tCreated = toNumber(session.time_created)
-  const tUpdated = toNumber(session.time_updated)
-  const tIdle = toNumber(session.time_idle)
+}
+
+/**
+ * IDs der Session selbst und – mit `includeChildren` – aller Untersitzungen
+ * (rekursiv über `session_v2.parent_id`). Die Eltern-Session steht zuerst.
+ */
+function sessionTree(db: DatabaseHandle, sessionID: string, includeChildren: boolean): string[] {
+  if (!includeChildren) return [sessionID]
+  const rows = db
+    .prepare(
+      "with recursive tree(id) as (" +
+        "select ? union all " +
+        "select s.id from session_v2 s join tree t on s.parent_id = t.id" +
+        ") select id from tree",
+    )
+    .all(sessionID)
+  const ids: string[] = []
+  const seen = new Set<string>()
+  for (const row of rows) {
+    const id = typeof row.id === "string" ? row.id.trim() : ""
+    if (id.length === 0 || seen.has(id)) continue
+    seen.add(id)
+    ids.push(id)
+  }
+  return ids.length > 0 ? ids : [sessionID]
+}
+
+/** `providerID/id` eines Modells, `undefined` wenn die Nachricht keins nennt. */
+function messageModelKey(data: unknown): { key: string; id: string } | undefined {
+  const model = parseJson(data).model
+  if (!isRecord(model)) return undefined
+  const id = typeof model.id === "string" ? model.id.trim() : ""
+  if (id.length === 0) return undefined
+  const providerID =
+    typeof model.providerID === "string" ? model.providerID.trim() : ""
+  return {
+    key: providerID.length > 0 ? `${providerID}/${id}` : id,
+    id,
+  }
+}
+
+/**
+ * Filtervergleich: exakt (case-insensitiv) gegen `providerID/id` oder `id`.
+ * `target` ist bereits getrimmt und kleingeschrieben.
+ */
+function matchesModel(data: unknown, target: string): boolean {
+  const model = messageModelKey(data)
+  if (!model) return false
+  return model.key.toLowerCase() === target || model.id.toLowerCase() === target
+}
+
+/** Fenster einer Session: `time_created` bis `time_idle|time_updated|now`. */
+function sessionWindow(
+  meta: SessionMeta,
+  streaming: boolean,
+  now: number,
+): { start: number; end: number } {
+  let start = meta.created || 0
+  let end = streaming ? now : meta.idle || meta.updated || now
+  if (!start) start = end
+  if (end < start) end = start
+  return { start, end }
+}
+
+/**
+ * Baut den Report aus der Datenbank. `options.model` filtert Assistant-
+ * Nachrichten nach Modell, `options.includeChildren` bezieht Untersitzungen ein
+ * (rekursive CTE über `session_v2.parent_id`). Tokens und Runden stammen aus den
+ * einbezogenen Nachrichten; `Dauer` ist das Fenster der Eltern-Session,
+ * `Compute` die Summe der Vereinigungen je Session (Obergrenze, weil
+ * Kind-Sessions parallel laufen können).
+ */
+function reportData(
+  db: DatabaseHandle,
+  sessionID: string,
+  options: ReportOptions,
+): ReportInput | undefined {
+  const parent = readSession(db, sessionID)
+  if (!parent) return undefined
+
+  const includeChildren = options.includeChildren === true
+  const filterText =
+    typeof options.model === "string" && options.model.trim().length > 0
+      ? options.model.trim()
+      : undefined
+  const target = filterText?.toLowerCase()
+  const ids = sessionTree(db, sessionID, includeChildren)
   const now = Date.now()
 
-  const messages = db
-    .prepare(
-      "select data, time_created, time_updated, seq from session_message where session_id = ? and type = 'assistant' order by seq",
-    )
-    .all(sessionID)
-
-  const userMessages = db
-    .prepare(
-      "select data, time_created, seq from session_message where session_id = ? and type = 'user' order by seq",
-    )
-    .all(sessionID)
-
-  const lastTime = messages.length > 0 ? messageTime(messages[messages.length - 1].data) : {}
-  const streaming = messages.length > 0 && !lastTime.completed
-
-  let windowStart = tCreated || 0
-  let windowEnd = streaming ? now : tIdle || tUpdated || now
-  if (!windowStart) windowStart = windowEnd
-  if (windowEnd < windowStart) windowEnd = windowStart
-
-  const clamp = (start: number, end: number): Span | null => {
-    const s = Math.max(Math.trunc(start), windowStart)
-    const e = Math.min(Math.trunc(end), windowEnd)
-    return e > s ? [s, e] : null
-  }
-
-  // --- Assistant-Nachrichten: begrenzte Spanne + Token --------------------
-  const rawAnswers: RawAnswer[] = []
-  for (let index = 0; index < messages.length; index++) {
-    const message = messages[index]
-    const time = messageTime(message.data)
-    const rawStart = toNumber(time.created || message.time_created)
-    const rawEnd = toNumber(
-      time.completed ||
-        message.time_updated ||
-        (index === messages.length - 1 && streaming ? now : 0),
-    )
-    const interval = rawStart && rawEnd ? clamp(rawStart, rawEnd) : null
-    const rawFirst = toNumber(time.firstToken)
-    const firstToken = rawFirst > 0 && interval ? Math.max(rawFirst, interval[0]) : null
-    rawAnswers.push({
-      seq: toNumber(message.seq),
-      interval,
-      firstToken,
-      tokens: messageTokens(parseJson(message.data)),
-    })
-  }
-
+  const totals = emptyTokens()
   const answers: AnswerEntry[] = []
-  const spans: number[] = []
-  const intervals: Span[] = []
-  for (const entry of rawAnswers) {
-    if (!entry.interval) continue
-    answers.push({
-      start: entry.interval[0],
-      end: entry.interval[1],
-      firstToken: entry.firstToken,
-      tokens: entry.tokens,
-    })
-    spans.push(entry.interval[1] - entry.interval[0])
-    intervals.push(entry.interval)
-  }
-
-  // --- Turns: User-Nachricht bis zur letzten Antwort davor ----------------
-  type TurnEvent = { seq: number; kind: "user" | "assistant"; at: number | null; answer?: RawAnswer }
-  const events: TurnEvent[] = []
-  for (const message of userMessages) {
-    const time = messageTime(message.data)
-    const rawStart = toNumber(time.created || message.time_created)
-    events.push({ seq: toNumber(message.seq), kind: "user", at: rawStart || null })
-  }
-  for (const entry of rawAnswers) {
-    events.push({ seq: entry.seq, kind: "assistant", at: null, answer: entry })
-  }
-  events.sort((a, b) => a.seq - b.seq)
-
   const turns: TurnEntry[] = []
-  let turn: { start: number | null; end: number | null; tokens: TokenCounts } | null = null
-  const closeTurn = () => {
-    if (!turn) return
-    if (turn.start !== null && turn.end !== null && turn.end > turn.start) {
-      turns.push({
-        start: turn.start,
-        end: turn.end,
-        tokens: turn.tokens,
+  const spans: number[] = []
+  let compute = 0
+  let matched = 0
+  let wall = 0
+
+  const assistantStmt = db.prepare(
+    "select data, time_created, time_updated, seq from session_message" +
+      " where session_id = ? and type = 'assistant' order by seq",
+  )
+  const userStmt = db.prepare(
+    "select data, time_created, seq from session_message" +
+      " where session_id = ? and type = 'user' order by seq",
+  )
+
+  for (const id of ids) {
+    const meta = id === sessionID ? parent : readSession(db, id)
+    if (!meta) continue
+
+    const messages = assistantStmt.all(id)
+    const userMessages = userStmt.all(id)
+
+    // Streaming wird an der letzten Nachricht der Session erkannt – unabhängig
+    // vom Modellfilter, damit das Fenster dem echten Session-Zustand folgt.
+    const lastTime =
+      messages.length > 0 ? messageTime(messages[messages.length - 1].data) : {}
+    const streaming = messages.length > 0 && !lastTime.completed
+    const window = sessionWindow(meta, streaming, now)
+    if (id === sessionID) wall = Math.max(0, window.end - window.start)
+
+    const clamp = (start: number, end: number): Span | null => {
+      const s = Math.max(Math.trunc(start), window.start)
+      const e = Math.min(Math.trunc(end), window.end)
+      return e > s ? [s, e] : null
+    }
+
+    // --- Assistant-Nachrichten: begrenzte Spanne + Token ------------------
+    const rawAnswers: RawAnswer[] = []
+    for (let index = 0; index < messages.length; index++) {
+      const message = messages[index]
+      if (target && !matchesModel(message.data, target)) continue
+      matched++
+      const time = messageTime(message.data)
+      const rawStart = toNumber(time.created || message.time_created)
+      const rawEnd = toNumber(
+        time.completed ||
+          message.time_updated ||
+          (index === messages.length - 1 && streaming ? now : 0),
+      )
+      const interval = rawStart && rawEnd ? clamp(rawStart, rawEnd) : null
+      const rawFirst = toNumber(time.firstToken)
+      const firstToken = rawFirst > 0 && interval ? Math.max(rawFirst, interval[0]) : null
+      const tokens = messageTokens(parseJson(message.data))
+      addTokens(totals, tokens)
+      rawAnswers.push({
+        seq: toNumber(message.seq),
+        interval,
+        firstToken,
+        tokens,
       })
     }
-    turn = null
-  }
-  for (const event of events) {
-    if (event.kind === "user") {
-      closeTurn()
-      turn = { start: null, end: null, tokens: emptyTokens() }
-      continue
-    }
-    if (!turn || !event.answer) continue
-    const answer = event.answer
-    addTokens(turn.tokens, answer.tokens)
-    if (!answer.interval) continue
-    if (turn.start === null) turn.start = answer.interval[0]
-    turn.end = answer.interval[1]
-  }
-  closeTurn()
 
-  const wall = Math.max(0, windowEnd - windowStart)
-  const timings = summarize(spans, wall, unionLength(intervals))
+    const intervals: Span[] = []
+    for (const entry of rawAnswers) {
+      if (!entry.interval) continue
+      answers.push({
+        start: entry.interval[0],
+        end: entry.interval[1],
+        firstToken: entry.firstToken,
+        tokens: entry.tokens,
+      })
+      spans.push(entry.interval[1] - entry.interval[0])
+      intervals.push(entry.interval)
+    }
+    compute += unionLength(intervals)
+
+    // --- Turns: User-Nachricht bis zur letzten Antwort davor ---------------
+    type TurnEvent = {
+      seq: number
+      kind: "user" | "assistant"
+      answer?: RawAnswer
+    }
+    const events: TurnEvent[] = []
+    for (const message of userMessages) {
+      events.push({ seq: toNumber(message.seq), kind: "user" })
+    }
+    for (const entry of rawAnswers) {
+      events.push({ seq: entry.seq, kind: "assistant", answer: entry })
+    }
+    events.sort((a, b) => a.seq - b.seq)
+
+    let turn: { start: number | null; end: number | null; tokens: TokenCounts } | null = null
+    const closeTurn = () => {
+      if (!turn) return
+      if (turn.start !== null && turn.end !== null && turn.end > turn.start) {
+        turns.push({ start: turn.start, end: turn.end, tokens: turn.tokens })
+      }
+      turn = null
+    }
+    for (const event of events) {
+      if (event.kind === "user") {
+        closeTurn()
+        turn = { start: null, end: null, tokens: emptyTokens() }
+        continue
+      }
+      if (!turn || !event.answer) continue
+      const answer = event.answer
+      addTokens(turn.tokens, answer.tokens)
+      if (!answer.interval) continue
+      if (turn.start === null) turn.start = answer.interval[0]
+      turn.end = answer.interval[1]
+    }
+    closeTurn()
+  }
+
+  // Listen über alle einbezogenen Sessions chronologisch; das Limit greift im
+  // Renderer auf die jeweils letzten Einträge.
+  answers.sort((a, b) => a.start - b.start)
+  turns.sort((a, b) => a.start - b.start)
 
   return {
     sessionID,
-    title,
-    cost: toNumber(session.cost),
+    title: parent.title,
+    // Mit Modellfilter ist die Session-Kostenangabe nicht mehr zuordenbar.
+    cost: target ? null : parent.cost,
     totals,
     answers,
     turns,
-    timings,
+    timings: summarizeSessions(spans, wall, compute),
+    model: filterText,
+    includeChildren,
+    sessionCount: ids.length,
+    noDataModel: target && matched === 0 ? filterText : undefined,
   }
 }
 
@@ -361,7 +480,9 @@ export async function sessionModel(
  * Liest den Report für `sessionID` direkt aus der OpenCode-Datenbank.
  * `undefined`, wenn kein SQLite-Backend verfügbar ist, die Datenbank fehlt
  * oder die Session (noch) nicht gespeichert ist. `options.locale` wählt die
- * Sprache (`de`/`en`), `options.answers` die Zeilen der Abschnitte 1 und 2.
+ * Sprache (`de`/`en`), `options.answers` die Zeilen der Abschnitte 1 und 2,
+ * `options.model` filtert auf ein Modell (`id` oder `providerID/id`) und
+ * `options.includeChildren` bezieht Untersitzungen ein.
  */
 export async function buildDbReport(
   sessionID: string,
@@ -379,7 +500,7 @@ export async function buildDbReport(
   let db: DatabaseHandle | undefined
   try {
     db = backend.open(path)
-    const data = reportData(db, id)
+    const data = reportData(db, id, options)
     return data ? renderReport(data, options) : undefined
   } catch {
     return undefined
@@ -389,6 +510,55 @@ export async function buildDbReport(
         db.close()
       } catch {
         // Ein fehlgeschlagenes Schließen darf den Report nicht überschreiben.
+      }
+    }
+  }
+}
+
+/**
+ * In der Session vorkommende Modelle als `providerID/id`, sortiert und
+ * dedupliziert (case-insensitiv eindeutig). Mit `includeChildren` zählen auch
+ * alle Untersitzungen. Liefert `[]`, wenn kein Backend, keine Datenbank oder
+ * keine Modellangabe verfügbar ist.
+ */
+export async function sessionModels(
+  sessionID: string,
+  includeChildren = false,
+): Promise<string[]> {
+  const id = sessionID.trim()
+  if (id.length === 0) return []
+
+  const backend = await detectBackend()
+  if (!backend) return []
+
+  const path = databasePath()
+  if (!existsSync(path)) return []
+
+  let db: DatabaseHandle | undefined
+  try {
+    db = backend.open(path)
+    const ids = sessionTree(db, id, includeChildren)
+    const stmt = db.prepare(
+      "select data from session_message where session_id = ? and type = 'assistant'",
+    )
+    const seen = new Map<string, string>()
+    for (const child of ids) {
+      for (const row of stmt.all(child)) {
+        const model = messageModelKey(row.data)
+        if (!model) continue
+        const key = model.key.toLowerCase()
+        if (!seen.has(key)) seen.set(key, model.key)
+      }
+    }
+    return [...seen.values()].sort()
+  } catch {
+    return []
+  } finally {
+    if (db) {
+      try {
+        db.close()
+      } catch {
+        // Ein fehlgeschlagenes Schließen darf das Ergebnis nicht überschreiben.
       }
     }
   }

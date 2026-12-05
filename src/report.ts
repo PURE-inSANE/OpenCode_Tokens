@@ -4,18 +4,19 @@
  * Datenquellen (geprüft gegen OpenCode 2.4.x, `@opencode/client` 2.4.4 und
  * `GET /openapi.json` des laufenden Servers):
  *
- * - `session.get`      → `SessionInfo` mit
- *                        `tokens.input/output/reasoning`, `tokens.cache.read/write`,
- *                        `cost` und `time.created/updated/busy/idle`.
+ * - `session.get`      → `SessionInfo` mit `cost` und
+ *                        `time.created/updated/busy/idle` (Titel, Fenster);
+ *                        die Token-Summen werden aus den Nachrichten gebildet.
  * - `session.context`  → `SessionMessageInfo[]`; Assistant-Nachrichten liefern
  *                        `time.created`, `time.firstToken`, `time.streamed`,
  *                        `time.completed` sowie `tokens` und `cost`.
  *
  * Wichtig: `/api/session/{id}/context` liefert laut OpenAPI nur den *aktiven*
  * Kontext ("all messages after the last compaction"). Nach einer Kompaktion
- * fehlen ältere Assistant-Nachrichten, wodurch `Antworten`/`Compute` kleiner
- * ausfallen als im Python-Skript, das die komplette `session_message`-Tabelle
- * liest. Die Session-Summen stammen aus `session.get` und sind davon unberührt.
+ * fehlen ältere Assistant-Nachrichten, wodurch Summen, `Antworten` und
+ * `Compute` kleiner ausfallen als im Python-Skript oder im SQLite-Pfad, das die
+ * komplette `session_message`-Tabelle liest. Untersitzungen kennt die
+ * Client-API nicht; `includeChildren` bleibt hier wirkungslos.
  *
  * Nicht (zuverlässig) über die Client-API verfügbar, daher „-“ bzw. Ersatz:
  * - `time.firstToken` ist optional → „bis 1. Token“ bleibt „-“.
@@ -31,7 +32,7 @@ import {
   addTokens,
   emptyTokens,
   renderReport,
-  summarize,
+  summarizeSessions,
   unionLength,
   type AnswerEntry,
   type ReportInput,
@@ -39,6 +40,11 @@ import {
   type TokenCounts,
   type TurnEntry,
 } from "./render.ts"
+
+type MessageModel = {
+  id?: string
+  providerID?: string
+}
 
 type MessageTime = {
   created?: number
@@ -62,6 +68,7 @@ type MessageLike = {
   time?: MessageTime
   tokens?: MessageTokens
   cost?: number
+  model?: MessageModel
 }
 
 type SessionTime = {
@@ -121,7 +128,22 @@ function isAssistant(message: MessageLike): boolean {
 }
 
 /**
+ * `providerID/id` einer Nachricht; `undefined` ohne Modellangabe. Der Filter
+ * vergleicht exakt (case-insensitiv) gegen `providerID/id` oder `id`.
+ */
+function matchesModel(message: MessageLike, target: string): boolean {
+  const id = (message.model?.id ?? "").trim()
+  if (id.length === 0) return false
+  const providerID = (message.model?.providerID ?? "").trim()
+  const key = providerID.length > 0 ? `${providerID}/${id}` : id
+  return key.toLowerCase() === target || id.toLowerCase() === target
+}
+
+/**
  * Erzeugt den Markdown-Report für `sessionID` (sonst `OPENCODE_SESSION_ID`).
+ * `options.model` filtert Assistant-Nachrichten exakt (case-insensitiv) gegen
+ * `model.id`/`providerID/id`; `options.includeChildren` hat hier keine Wirkung,
+ * weil die Client-API keine Untersitzungen kennt.
  *
  * Fehlende optionale API-Felder werden als „-“ ausgegeben:
  * `time.firstToken` (bis 1. Token), `time.idle` (Fallback `time.updated`) und
@@ -141,14 +163,25 @@ export async function buildReport(
     ctx.session.context({ sessionID: id }),
   ])
 
-  const assistants = messages.filter(isAssistant)
+  const allAssistants = messages.filter(isAssistant)
+  const filterText =
+    typeof options.model === "string" && options.model.trim().length > 0
+      ? options.model.trim()
+      : undefined
+  const target = filterText?.toLowerCase()
+  const assistants = target
+    ? allAssistants.filter((message) => matchesModel(message, target))
+    : allAssistants
   const now = Date.now()
 
-  const totals = messageTokens(session.tokens)
+  // Tokens kommen – wie im DB-Pfad – aus den (gefilterten) Nachrichten, damit
+  // "alle" und ein Modellfilter auf derselben Basis vergleichbar sind.
+  const totals = emptyTokens()
+  for (const message of assistants) addTokens(totals, messageTokens(message.tokens))
 
   // --- Session-Fenster -----------------------------------------------------
-  const lastTime = assistants.length > 0 ? assistants[assistants.length - 1].time : undefined
-  const streaming = assistants.length > 0 && !lastTime?.completed
+  const lastTime = allAssistants.length > 0 ? allAssistants[allAssistants.length - 1].time : undefined
+  const streaming = allAssistants.length > 0 && !lastTime?.completed
 
   let windowStart = session.time?.created ?? 0
   let windowEnd = streaming ? now : session.time?.idle || session.time?.updated || now
@@ -206,7 +239,11 @@ export async function buildReport(
     turn = null
   }
   let assistantIndex = 0
-  for (const message of messages) {
+  // Turns wie im DB-Pfad: User-Nachrichten bleiben, nur passende Antworten zählen.
+  const included = target
+    ? messages.filter((message) => !isAssistant(message) || matchesModel(message, target))
+    : messages
+  for (const message of included) {
     if (message.type === "user") {
       closeTurn()
       turn = { start: null, end: null, tokens: emptyTokens() }
@@ -226,11 +263,17 @@ export async function buildReport(
   const data: ReportInput = {
     sessionID: id,
     title: session.title ?? "",
-    cost: toNumber(session.cost),
+    // Mit Modellfilter ist die Session-Kostenangabe nicht mehr zuordenbar.
+    cost: target ? null : toNumber(session.cost),
     totals,
     answers,
     turns,
-    timings: summarize(spans, wall, unionLength(intervals)),
+    timings: summarizeSessions(spans, wall, unionLength(intervals)),
+    model: filterText,
+    // Die Client-API kennt keine Untersitzungen; der Bericht bleibt auf die
+    // Session selbst beschränkt (anders als der SQLite-Pfad).
+    includeChildren: false,
+    sessionCount: 1,
   }
 
   return renderReport(data, options)
